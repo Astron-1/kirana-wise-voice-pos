@@ -1,0 +1,20 @@
+services:
+  counter:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      HOST: 0.0.0.0
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.1-flash-lite}
+      GEMINI_LIVE_MODEL: ${GEMINI_LIVE_MODEL:-gemini-3.8-live}
+      SARVAM_API_KEY: ${SARVAM_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-llama-3.3-70b-versatile}
+      COLAB_OPENAI_URL: ${COLAB_OPENAI_URL:-}
+      COLAB_STT_URL: ${COLAB_STT_URL:-}
+      COLAB_MODEL: ${COLAB_MODEL:-qwen2.5:7b}
+    volumes:
+      - shop-data:/app/data
+volumes:
+  shop-data: {}
