@@ -1,5 +1,7 @@
 # Kirana Wise — Voice-First Inventory, Billing & Reports
 
+**Live App:** [https://kiranawise.arpits.online](https://kiranawise.arpits.online)
+
 A Hindi, Hinglish, and English voice-first point-of-sale (POS), inventory, and analytics assistant built for small kirana shops and family-run businesses in India.
 
 > **Runs out of the box with zero API keys required** — starts with 91 pre-seeded products and 17 historical bills across 14 days. For AI voice & command features, either set `GEMINI_API_KEY` in `.env` or click **🔑 API Key** in the top-right header to **Bring Your Own Key** in your browser.
