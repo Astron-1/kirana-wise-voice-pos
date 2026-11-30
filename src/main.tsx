@@ -104,7 +104,7 @@ function App() {
   const currentPage = Math.min(page, lastPage);
   const visibleProducts = matches.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
 
-  const [sound, setSound] = useState(localStorage.replySound === 'on');
+  const [sound, setSound] = useState(localStorage.replySound !== 'off');
   const [autoEndSilence, setAutoEndSilence] = useState(localStorage.autoEndSilence !== 'off');
   const soundRef = useRef(sound);
   const [receipt, setReceipt] = useState({ id: '', quantity: '' });
