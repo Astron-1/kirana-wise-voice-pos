@@ -96,7 +96,10 @@ export function Header({
             </div>
           </div>
 
-          <nav className="flex items-center gap-1 rounded-xl bg-stone-100 p-1" aria-label="Main navigation">
+          <nav
+            className="grid w-full grid-cols-4 gap-1 rounded-xl bg-stone-100 p-1 sm:flex sm:w-auto sm:items-center"
+            aria-label="Main navigation"
+          >
             {tabs.map(({ key, label, icon: Icon }) => {
               const active = tab === key;
               return (
@@ -106,19 +109,19 @@ export function Header({
                   disabled={liveActive}
                   aria-pressed={active}
                   onClick={() => onTabChange(key)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors cursor-pointer disabled:opacity-50 ${
+                  className={`inline-flex flex-col items-center justify-center gap-0.5 rounded-lg px-1.5 py-1.5 text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-50 sm:flex-row sm:gap-1.5 sm:px-3 sm:text-sm ${
                     active ? 'bg-white text-emerald-950 shadow-xs' : 'text-stone-600 hover:text-stone-900'
                   }`}
                 >
-                  <Icon className="h-4 w-4" />
+                  <Icon className="h-4 w-4 shrink-0" />
                   <span>{label}</span>
                 </button>
               );
             })}
           </nav>
 
-          <div className="flex items-center gap-2">
-            <div className="flex items-center gap-1.5">
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-nowrap">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:flex-none">
               <label htmlFor="speech-engine" className="sr-only">
                 Speech engine
               </label>
@@ -135,7 +138,7 @@ export function Header({
                     onProviderChange(v);
                   }
                 }}
-                className="h-9 w-auto min-w-[175px] text-xs font-medium"
+                className="h-9 w-full min-w-0 text-xs font-medium sm:w-auto sm:min-w-[175px]"
               >
                 <optgroup label="Google Gemini (Auto-Fallback)">
                   <option value="gemini:gemini-3.5-flash-lite">Gemini 3.5 Flash Lite (Recommended)</option>
@@ -183,8 +186,9 @@ export function Header({
               aria-label="Features and Testing Guide"
               className="h-9 border-emerald-300 bg-emerald-50 text-emerald-950 hover:bg-emerald-100 shadow-xs"
             >
-              <Info className="h-4 w-4 text-emerald-800" />
-              <span className="font-semibold">Features & Guide</span>
+              <Info className="h-4 w-4 shrink-0 text-emerald-800" />
+              <span className="font-semibold sm:hidden">Guide</span>
+              <span className="hidden font-semibold sm:inline">Features & Guide</span>
             </Button>
           </div>
         </div>

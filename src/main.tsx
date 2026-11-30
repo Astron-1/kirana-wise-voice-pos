@@ -685,6 +685,35 @@ function App() {
       />
 
       <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 space-y-6">
+        {shop.hasGeminiKey === false && !getStoredKeys().geminiKey && !keyBannerDismissed && (
+          <aside
+            aria-label="API Key Required for AI Voice"
+            className="w-full rounded-2xl border border-amber-300 bg-white p-3.5 shadow-sm print:hidden space-y-2 sm:fixed sm:bottom-5 sm:right-5 sm:z-40 sm:w-80 sm:max-w-[calc(100vw-2rem)] sm:p-4 sm:shadow-xl sm:space-y-2.5"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="text-sm font-semibold text-stone-900">🔑 Gemini API Key Not Loaded</div>
+              <button
+                type="button"
+                aria-label="Dismiss key notice"
+                onClick={() => setKeyBannerDismissed(true)}
+                className="rounded px-1.5 py-0.5 text-xs text-stone-400 hover:bg-stone-100 hover:text-stone-700 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <p className="text-xs text-stone-600 leading-relaxed">
+              You can browse and test Counter, Inventory, Sales & Reports right away. To activate <strong>Full AI Live Mode</strong> and voice commands, enter your own Gemini API key (saved in your browser only).
+            </p>
+            <button
+              type="button"
+              onClick={() => setKeysOpen(true)}
+              className="w-full rounded-lg bg-emerald-900 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800 cursor-pointer"
+            >
+              Add Gemini API Key
+            </button>
+          </aside>
+        )}
+
         <div className="flex flex-wrap items-end justify-between gap-2 border-b border-stone-200/80 pb-3">
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-stone-900">
@@ -955,35 +984,6 @@ function App() {
             <span>Review bill ({bill.lines.length} items)</span>
             <span>{money(total)}</span>
           </a>
-        )}
-
-        {shop.hasGeminiKey === false && !getStoredKeys().geminiKey && !keyBannerDismissed && (
-          <aside
-            aria-label="API Key Required for AI Voice"
-            className="fixed bottom-5 right-5 z-40 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-amber-300 bg-white p-4 shadow-xl print:hidden space-y-2.5"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div className="text-sm font-semibold text-stone-900">🔑 Gemini API Key Not Loaded</div>
-              <button
-                type="button"
-                aria-label="Dismiss key notice"
-                onClick={() => setKeyBannerDismissed(true)}
-                className="rounded px-1.5 py-0.5 text-xs text-stone-400 hover:bg-stone-100 hover:text-stone-700 cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-            <p className="text-xs text-stone-600 leading-relaxed">
-              You can browse and test Counter, Inventory, Sales & Reports right away. To activate <strong>Full AI Live Mode</strong> and voice commands, enter your own Gemini API key (saved in your browser only).
-            </p>
-            <button
-              type="button"
-              onClick={() => setKeysOpen(true)}
-              className="w-full rounded-lg bg-emerald-900 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800 cursor-pointer"
-            >
-              Add Gemini API Key
-            </button>
-          </aside>
         )}
       </main>
     </div>
