@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ShieldCheck, LogOut, Loader2, DatabaseBackup, Download, Trash2 } from 'lucide-react';
+import { ShieldCheck, LogOut, Loader2, DatabaseBackup, Download, Trash2, Wrench } from 'lucide-react';
 import { Dialog } from './ui/dialog';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -35,12 +35,15 @@ export function AdminModal({ open, onClose, onUpdated, onLogout }: AdminModalPro
   const [colabModel, setColabModel] = useState('qwen2.5:7b');
   const [newPin, setNewPin] = useState('');
   const [confirmReset, setConfirmReset] = useState<'' | 'clear_activity' | 'reseed_menu'>('');
+  const [showAdvanced, setShowAdvanced] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     setLoading(true);
     setMsg('');
     setNewPin('');
+    setConfirmReset('');
+    setShowAdvanced(false);
     setGeminiKey('');
     setSarvamKey('');
     setGroqKey('');
@@ -137,82 +140,6 @@ export function AdminModal({ open, onClose, onUpdated, onLogout }: AdminModalPro
             </div>
           </div>
 
-          <div className="space-y-2.5 rounded-xl border border-stone-200 bg-stone-50/70 p-3">
-            <div className="text-xs font-semibold uppercase tracking-wider text-stone-500 flex items-center gap-1.5">
-              <ShieldCheck className="h-3.5 w-3.5 text-zinc-900" /> Server-Side AI & Models
-            </div>
-
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-stone-700">Command Provider</label>
-                <Select value={activeProvider} onChange={(e) => setActiveProvider(e.target.value)}>
-                  <option value="gemini">Google Gemini</option>
-                  <option value="sarvam">Sarvam + Gemini</option>
-                  <option value="groq">Groq Whisper + LLM</option>
-                  <option value="colab">Custom SLM / OpenAI</option>
-                </Select>
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-stone-700">Gemini Live Model</label>
-                <Input value={geminiLiveModel} onChange={(e) => setGeminiLiveModel(e.target.value)} placeholder="gemini-3.8-live" />
-              </div>
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-stone-700">Gemini Command Model</label>
-              <Input value={geminiModel} onChange={(e) => setGeminiModel(e.target.value)} placeholder="gemini-3.5-flash-lite" />
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-stone-700">
-                Gemini API Key {cfg?.has_gemini_key ? `(Active: ${cfg.gemini_key_preview})` : '(Not set)'}
-              </label>
-              <Input
-                type="password"
-                placeholder="Paste new key to update…"
-                value={geminiKey}
-                onChange={(e) => setGeminiKey(e.target.value)}
-              />
-            </div>
-
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-stone-700">
-                  Sarvam Key {cfg?.has_sarvam_key ? `(${cfg.sarvam_key_preview})` : '(Optional)'}
-                </label>
-                <Input type="password" placeholder="Optional…" value={sarvamKey} onChange={(e) => setSarvamKey(e.target.value)} />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-stone-700">
-                  Groq Key {cfg?.has_groq_key ? `(${cfg.groq_key_preview})` : '(Optional)'}
-                </label>
-                <Input type="password" placeholder="Optional…" value={groqKey} onChange={(e) => setGroqKey(e.target.value)} />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-stone-700">Custom SLM / OpenAI URL</label>
-                <Input type="url" placeholder="https://.../v1" value={colabUrl} onChange={(e) => setColabUrl(e.target.value)} />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-stone-700">Custom SLM Model</label>
-                <Input placeholder="qwen2.5:7b" value={colabModel} onChange={(e) => setColabModel(e.target.value)} />
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-1.5 rounded-xl border border-stone-200 bg-stone-50/70 p-3">
-            <label className="text-xs font-medium text-stone-700">Change Shop PIN (leave blank to keep current)</label>
-            <Input
-              type="password"
-              inputMode="numeric"
-              placeholder="New PIN (4+ chars)"
-              value={newPin}
-              onChange={(e) => setNewPin(e.target.value)}
-            />
-          </div>
-
           <div className="space-y-2 rounded-xl border border-stone-200 bg-stone-50/70 p-3">
             <div className="text-xs font-semibold uppercase tracking-wider text-stone-500">Auto-Backup (Hourly + 7-Day Compressed)</div>
             <div className="flex flex-wrap gap-2">
@@ -251,67 +178,9 @@ export function AdminModal({ open, onClose, onUpdated, onLogout }: AdminModalPro
             </div>
           </div>
 
-          <div className="space-y-2 rounded-xl border border-red-200 bg-red-50/50 p-3">
-            <div className="text-xs font-semibold uppercase tracking-wider text-red-800">Clean / Reset Shop Data</div>
-            <p className="text-[11px] text-stone-600">
-              Clear demo orders/sales before going live, or reset to the clean 64-item Momora menu (0 fake sales).
-            </p>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant={confirmReset === 'clear_activity' ? 'destructive' : 'outline'}
-                disabled={saving}
-                onClick={async () => {
-                  if (confirmReset !== 'clear_activity') {
-                    setConfirmReset('clear_activity');
-                    return;
-                  }
-                  setSaving(true);
-                  try {
-                    await api('admin/reset', { mode: 'clear_activity' });
-                    setConfirmReset('');
-                    setMsg('Cleared all orders, sales & customers (Menu & Offers kept).');
-                    onUpdated();
-                  } finally {
-                    setSaving(false);
-                  }
-                }}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                {confirmReset === 'clear_activity' ? 'Confirm Clear Activity?' : 'Clear Sales & Orders'}
-              </Button>
-
-              <Button
-                type="button"
-                size="sm"
-                variant={confirmReset === 'reseed_menu' ? 'destructive' : 'outline'}
-                disabled={saving}
-                onClick={async () => {
-                  if (confirmReset !== 'reseed_menu') {
-                    setConfirmReset('reseed_menu');
-                    return;
-                  }
-                  setSaving(true);
-                  try {
-                    await api('admin/reset', { mode: 'reseed_menu' });
-                    setConfirmReset('');
-                    setMsg('Reset to clean 64-item Momora menu (0 demo sales).');
-                    onUpdated();
-                  } finally {
-                    setSaving(false);
-                  }
-                }}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                {confirmReset === 'reseed_menu' ? 'Confirm Clean Menu Reset?' : 'Clean Reset (Menu Only)'}
-              </Button>
-            </div>
-          </div>
-
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <Button type="submit" className="flex-1" disabled={saving}>
-              {saving ? 'Saving…' : 'Save Server Config'}
+              {saving ? 'Saving…' : 'Save Settings'}
             </Button>
             <Button
               type="button"
@@ -325,7 +194,156 @@ export function AdminModal({ open, onClose, onUpdated, onLogout }: AdminModalPro
               <LogOut className="h-4 w-4" />
               Lock / Logout
             </Button>
+            <button
+              type="button"
+              onClick={() => setShowAdvanced((v) => !v)}
+              title="System & AI Settings"
+              aria-label="Toggle advanced system settings"
+              className={`rounded-lg p-2 transition-colors cursor-pointer ${
+                showAdvanced ? 'bg-zinc-950 text-yellow-400' : 'text-stone-300 hover:text-stone-600 hover:bg-stone-100'
+              }`}
+            >
+              <Wrench className="h-4 w-4" />
+            </button>
           </div>
+
+          {showAdvanced && (
+            <div className="space-y-3 border-t border-stone-200 pt-3">
+              <div className="space-y-2.5 rounded-xl border border-stone-200 bg-stone-50/70 p-3">
+                <div className="text-xs font-semibold uppercase tracking-wider text-stone-500 flex items-center gap-1.5">
+                  <ShieldCheck className="h-3.5 w-3.5 text-zinc-900" /> Server-Side AI & Models
+                </div>
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-stone-700">Command Provider</label>
+                    <Select value={activeProvider} onChange={(e) => setActiveProvider(e.target.value)}>
+                      <option value="gemini">Google Gemini</option>
+                      <option value="sarvam">Sarvam + Gemini</option>
+                      <option value="groq">Groq Whisper + LLM</option>
+                      <option value="colab">Custom SLM / OpenAI</option>
+                    </Select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-stone-700">Gemini Live Model</label>
+                    <Input value={geminiLiveModel} onChange={(e) => setGeminiLiveModel(e.target.value)} placeholder="gemini-3.8-live" />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-stone-700">Gemini Command Model</label>
+                  <Input value={geminiModel} onChange={(e) => setGeminiModel(e.target.value)} placeholder="gemini-3.5-flash-lite" />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-stone-700">
+                    Gemini API Key {cfg?.has_gemini_key ? `(Active: ${cfg.gemini_key_preview})` : '(Not set)'}
+                  </label>
+                  <Input
+                    type="password"
+                    placeholder="Paste new key to update…"
+                    value={geminiKey}
+                    onChange={(e) => setGeminiKey(e.target.value)}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-stone-700">
+                      Sarvam Key {cfg?.has_sarvam_key ? `(${cfg.sarvam_key_preview})` : '(Optional)'}
+                    </label>
+                    <Input type="password" placeholder="Optional…" value={sarvamKey} onChange={(e) => setSarvamKey(e.target.value)} />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-stone-700">
+                      Groq Key {cfg?.has_groq_key ? `(${cfg.groq_key_preview})` : '(Optional)'}
+                    </label>
+                    <Input type="password" placeholder="Optional…" value={groqKey} onChange={(e) => setGroqKey(e.target.value)} />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-stone-700">Custom SLM / OpenAI URL</label>
+                    <Input type="url" placeholder="https://.../v1" value={colabUrl} onChange={(e) => setColabUrl(e.target.value)} />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-stone-700">Custom SLM Model</label>
+                    <Input placeholder="qwen2.5:7b" value={colabModel} onChange={(e) => setColabModel(e.target.value)} />
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-1.5 rounded-xl border border-stone-200 bg-stone-50/70 p-3">
+                <label className="text-xs font-medium text-stone-700">Change Shop PIN (leave blank to keep current)</label>
+                <Input
+                  type="password"
+                  inputMode="numeric"
+                  placeholder="New PIN (4+ chars)"
+                  value={newPin}
+                  onChange={(e) => setNewPin(e.target.value)}
+                />
+              </div>
+
+              <div className="space-y-2 rounded-xl border border-red-200 bg-red-50/50 p-3">
+                <div className="text-xs font-semibold uppercase tracking-wider text-red-800">Clean / Reset Shop Data</div>
+                <p className="text-[11px] text-stone-600">
+                  Clear demo orders/sales before going live, or reset to the clean 64-item Momora menu (0 fake sales).
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={confirmReset === 'clear_activity' ? 'destructive' : 'outline'}
+                    disabled={saving}
+                    onClick={async () => {
+                      if (confirmReset !== 'clear_activity') {
+                        setConfirmReset('clear_activity');
+                        return;
+                      }
+                      setSaving(true);
+                      try {
+                        await api('admin/reset', { mode: 'clear_activity' });
+                        setConfirmReset('');
+                        setMsg('Cleared all orders, sales & customers (Menu & Offers kept).');
+                        onUpdated();
+                      } finally {
+                        setSaving(false);
+                      }
+                    }}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    {confirmReset === 'clear_activity' ? 'Confirm Clear Activity?' : 'Clear Sales & Orders'}
+                  </Button>
+
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={confirmReset === 'reseed_menu' ? 'destructive' : 'outline'}
+                    disabled={saving}
+                    onClick={async () => {
+                      if (confirmReset !== 'reseed_menu') {
+                        setConfirmReset('reseed_menu');
+                        return;
+                      }
+                      setSaving(true);
+                      try {
+                        await api('admin/reset', { mode: 'reseed_menu' });
+                        setConfirmReset('');
+                        setMsg('Reset to clean 64-item Momora menu (0 demo sales).');
+                        onUpdated();
+                      } finally {
+                        setSaving(false);
+                      }
+                    }}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    {confirmReset === 'reseed_menu' ? 'Confirm Clean Menu Reset?' : 'Clean Reset (Menu Only)'}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
         </form>
       )}
     </Dialog>
