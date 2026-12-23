@@ -5,6 +5,7 @@ import path from 'node:path';
 import { ledger, check } from './ledger.mjs';
 import { interpret, liveSession, synthesizeSpeech } from './providers.mjs';
 import { seedShop } from './seed.mjs';
+import { restoreFromGitHub, uploadToGitHub } from './githubBackup.mjs';
 import {
   clearSessionCookieHeader,
   ensureAuthDefaults,
@@ -17,7 +18,9 @@ import {
 
 const directory = process.env.DATA_DIR || 'data';
 await mkdir(directory, { recursive: true });
-const shop = ledger(path.join(directory, 'shop.sqlite'));
+const dbFile = path.join(directory, 'shop.sqlite');
+await restoreFromGitHub(dbFile);
+const shop = ledger(dbFile);
 if (shop.state().products.length === 0) {
   seedShop(shop);
 }
@@ -34,6 +37,9 @@ async function createCompressedBackup(prefix) {
   const gz = gzipSync(raw, { level: 9 });
   const outPath = path.join(backupDir, `${prefix}.sqlite.gz`);
   await writeFile(outPath, gz);
+  if (prefix === 'hourly-latest') {
+    await uploadToGitHub(gz, `chore: sync momora backup (${new Date().toISOString()})`);
+  }
   return outPath;
 }
 
@@ -255,6 +261,7 @@ const server = http.createServer(async (req, res) => {
             business_type: body.business_type,
           });
         }
+        scheduleBackup();
         return json({ ok: true, shop: shop.getShop() });
       }
 
@@ -262,22 +269,36 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname === '/api/tts') return json(await synthesizeSpeech(body.text, keys));
       if (url.pathname === '/api/products') {
         shop.product(body);
+        scheduleBackup();
         return json(shop.state());
       }
       if (url.pathname === '/api/products/alias') {
-        return json(shop.addAlias(body.id, body.alias));
+        const out = shop.addAlias(body.id, body.alias);
+        scheduleBackup();
+        return json(out);
       }
       if (url.pathname.startsWith('/api/products/') && url.pathname.endsWith('/availability')) {
         const id = url.pathname.slice('/api/products/'.length, -'/availability'.length);
-        return json(shop.setProductAvailability(id, Boolean(body.available)));
+        const out = shop.setProductAvailability(id, Boolean(body.available));
+        scheduleBackup();
+        return json(out);
       }
       if (url.pathname.startsWith('/api/products/')) {
         const id = url.pathname.slice('/api/products/'.length);
         shop.updateProduct(id, body);
+        scheduleBackup();
         return json(shop.state());
       }
-      if (url.pathname === '/api/offers') return json({ offers: shop.saveOffer(body) });
-      if (url.pathname === '/api/customers') return json({ customer: shop.saveCustomer(body) });
+      if (url.pathname === '/api/offers') {
+        const out = { offers: shop.saveOffer(body) };
+        scheduleBackup();
+        return json(out);
+      }
+      if (url.pathname === '/api/customers') {
+        const out = { customer: shop.saveCustomer(body) };
+        scheduleBackup();
+        return json(out);
+      }
       if (url.pathname === '/api/admin/backup') {
         await runScheduledBackups();
         return json({ ok: true, path: 'data/backups/hourly-latest.sqlite.gz', at: new Date().toISOString() });

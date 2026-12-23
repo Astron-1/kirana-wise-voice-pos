@@ -5,6 +5,11 @@ import { interpret } from '../providers.mjs';
 import { seedShop } from '../seed.mjs';
 import { preMatchProducts } from '../catalog.mjs';
 import { ensureAuthDefaults, hashPin, signSession, verifyPin, verifySession } from '../auth.mjs';
+import { restoreFromGitHub, uploadToGitHub } from '../githubBackup.mjs';
+import { gzipSync } from 'node:zlib';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 
 test('sale, retry, atomic rollback and stock receipt',()=>{
  const shop=ledger(':memory:');
@@ -390,4 +395,40 @@ test('customer management assigns tag_id, matches last-4 digits, and attaches to
    const updated=shop.listOrders().find(o=>o.id===order.id);
    assert.equal(updated.customer_id,saved.id);
  } finally {shop.db.close()}
+});
+
+test('GitHub private repo backup uploads and restores gzipped SQLite cleanly',async t=>{
+ const prevToken=process.env.GITHUB_BACKUP_TOKEN;
+ const prevRepo=process.env.GITHUB_BACKUP_REPO;
+ process.env.GITHUB_BACKUP_TOKEN='ghp_test';
+ process.env.GITHUB_BACKUP_REPO='owner/momora-backups';
+ t.after(()=>{
+   if(prevToken)process.env.GITHUB_BACKUP_TOKEN=prevToken;else delete process.env.GITHUB_BACKUP_TOKEN;
+   if(prevRepo)process.env.GITHUB_BACKUP_REPO=prevRepo;else delete process.env.GITHUB_BACKUP_REPO;
+ });
+
+ const sampleGz=gzipSync(Buffer.from('SQLite format 3\0test'));
+ let uploadedBase64='';
+ t.mock.method(globalThis,'fetch',async(url,opts)=>{
+   if(opts?.method==='PUT'){
+     uploadedBase64=JSON.parse(opts.body).content;
+     return Response.json({content:{sha:'newsha'}});
+   }
+   return Response.json({sha:'oldsha',content:sampleGz.toString('base64')});
+ });
+
+ const ok=await uploadToGitHub(sampleGz,'test backup');
+ assert.equal(ok,true);
+ assert.equal(uploadedBase64,sampleGz.toString('base64'));
+
+ const tmpDir=await mkdtemp(path.join(os.tmpdir(),'momora-gh-'));
+ try {
+   const target=path.join(tmpDir,'shop.sqlite');
+   const restored=await restoreFromGitHub(target);
+   assert.equal(restored,true);
+   const contents=await readFile(target,'utf8');
+   assert.equal(contents,'SQLite format 3\0test');
+ } finally {
+   await rm(tmpDir,{recursive:true,force:true});
+ }
 });
