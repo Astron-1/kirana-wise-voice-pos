@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ShieldCheck, LogOut, Loader2, DatabaseBackup, Download } from 'lucide-react';
+import { ShieldCheck, LogOut, Loader2, DatabaseBackup, Download, Trash2 } from 'lucide-react';
 import { Dialog } from './ui/dialog';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -34,6 +34,7 @@ export function AdminModal({ open, onClose, onUpdated, onLogout }: AdminModalPro
   const [colabSttUrl, setColabSttUrl] = useState('');
   const [colabModel, setColabModel] = useState('qwen2.5:7b');
   const [newPin, setNewPin] = useState('');
+  const [confirmReset, setConfirmReset] = useState<'' | 'clear_activity' | 'reseed_menu'>('');
 
   useEffect(() => {
     if (!open) return;
@@ -220,8 +221,21 @@ export function AdminModal({ open, onClose, onUpdated, onLogout }: AdminModalPro
                 size="sm"
                 variant="outline"
                 onClick={async () => {
-                  const res = await api<{ at: string }>('admin/backup', {});
-                  setMsg(`Compressed backup saved (${new Date(res.at).toLocaleTimeString()}).`);
+                  const res = await api<{
+                    at: string;
+                    cloud?: { provider?: string; configured?: boolean; synced?: boolean; bucket?: string; repo?: string; path?: string; error?: string };
+                  }>('admin/backup', {});
+                  const c = res.cloud;
+                  if (c?.synced) {
+                    const target = c.bucket ? `${c.bucket}/${c.path}` : `${c.repo}/${c.path}`;
+                    setMsg(`Local + ${c.provider === 'supabase' ? 'Supabase' : 'GitHub'} synced (${target}) at ${new Date(res.at).toLocaleTimeString()}.`);
+                  } else if (c && !c.configured) {
+                    setMsg(`Local backup saved. Cloud skipped: ${c.error}`);
+                  } else if (c?.error) {
+                    setMsg(`Local backup saved, Cloud failed: ${c.error}`);
+                  } else {
+                    setMsg(`Compressed backup saved (${new Date(res.at).toLocaleTimeString()}).`);
+                  }
                 }}
               >
                 <DatabaseBackup className="h-3.5 w-3.5" />
@@ -234,6 +248,64 @@ export function AdminModal({ open, onClose, onUpdated, onLogout }: AdminModalPro
                 <Download className="h-3.5 w-3.5" />
                 Download .sqlite.gz
               </a>
+            </div>
+          </div>
+
+          <div className="space-y-2 rounded-xl border border-red-200 bg-red-50/50 p-3">
+            <div className="text-xs font-semibold uppercase tracking-wider text-red-800">Clean / Reset Shop Data</div>
+            <p className="text-[11px] text-stone-600">
+              Clear demo orders/sales before going live, or reset to the clean 64-item Momora menu (0 fake sales).
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant={confirmReset === 'clear_activity' ? 'destructive' : 'outline'}
+                disabled={saving}
+                onClick={async () => {
+                  if (confirmReset !== 'clear_activity') {
+                    setConfirmReset('clear_activity');
+                    return;
+                  }
+                  setSaving(true);
+                  try {
+                    await api('admin/reset', { mode: 'clear_activity' });
+                    setConfirmReset('');
+                    setMsg('Cleared all orders, sales & customers (Menu & Offers kept).');
+                    onUpdated();
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {confirmReset === 'clear_activity' ? 'Confirm Clear Activity?' : 'Clear Sales & Orders'}
+              </Button>
+
+              <Button
+                type="button"
+                size="sm"
+                variant={confirmReset === 'reseed_menu' ? 'destructive' : 'outline'}
+                disabled={saving}
+                onClick={async () => {
+                  if (confirmReset !== 'reseed_menu') {
+                    setConfirmReset('reseed_menu');
+                    return;
+                  }
+                  setSaving(true);
+                  try {
+                    await api('admin/reset', { mode: 'reseed_menu' });
+                    setConfirmReset('');
+                    setMsg('Reset to clean 64-item Momora menu (0 demo sales).');
+                    onUpdated();
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {confirmReset === 'reseed_menu' ? 'Confirm Clean Menu Reset?' : 'Clean Reset (Menu Only)'}
+              </Button>
             </div>
           </div>
 

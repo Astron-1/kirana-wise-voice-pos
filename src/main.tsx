@@ -260,11 +260,10 @@ function App() {
         ids.has(l.id) ||
         !Number.isFinite(l.quantity) ||
         l.quantity <= 0 ||
-        l.quantity > available(p) ||
         Math.abs(l.quantity * (p.unit === 'kg' ? 1000 : 1) - Math.round(l.quantity * (p.unit === 'kg' ? 1000 : 1))) >
           1e-6
       ) {
-        throw Error('Check item quantity and available stock.');
+        throw Error('Check item quantity.');
       }
       ids.add(l.id);
     }
@@ -566,7 +565,7 @@ function App() {
 
   function addItem(p: Product) {
     const current = bill.lines.find((line) => line.id === p.id);
-    const increment = p.unit === 'kg' ? Math.min(1, Math.round((available(p) - (current?.quantity || 0)) * 1000) / 1000) : 1;
+    const increment = 1;
     const quantity = Math.round(((current?.quantity || 0) + increment) * 1000) / 1000;
     revise(
       current
@@ -748,7 +747,23 @@ function App() {
           }));
         },
         saveCustomerDirect: async (args) => {
-          const res = await api<{ customer: CustomerRecord }>('customers', args);
+          let targetId = args.id;
+          let existing: CustomerRecord | undefined;
+          if (!targetId && args.query) {
+            const found = await api<{ customers: CustomerRecord[] }>('customers?q=' + encodeURIComponent(args.query));
+            if (found.customers.length) {
+              existing = found.customers[0];
+              targetId = existing.id;
+            }
+          }
+          const payload = {
+            name: args.name ?? existing?.name ?? '',
+            phone: args.phone ?? existing?.phone ?? '',
+            notes: args.notes ?? existing?.notes ?? '',
+          };
+          const res = targetId
+            ? await api<{ customer: CustomerRecord }>(`customers/${targetId}`, payload, 'PUT')
+            : await api<{ customer: CustomerRecord }>('customers', payload);
           setCustomers((prev) => [res.customer, ...prev.filter((c) => c.id !== res.customer.id)]);
           return {
             id: res.customer.id,
@@ -757,6 +772,18 @@ function App() {
             phone: res.customer.phone,
             last4: res.customer.phone ? res.customer.phone.slice(-4) : '',
           };
+        },
+        deleteCustomerDirect: async (args) => {
+          let targetId = args.id;
+          if (!targetId && args.query) {
+            const found = await api<{ customers: CustomerRecord[] }>('customers?q=' + encodeURIComponent(args.query));
+            if (!found.customers.length) throw Error(`Customer "${args.query}" not found.`);
+            targetId = found.customers[0].id;
+          }
+          if (!targetId) throw Error('Specify customer to delete.');
+          const res = await api<{ customers: CustomerRecord[] }>(`customers/${targetId}`, undefined, 'DELETE');
+          setCustomers(res.customers || []);
+          return 'Customer deleted.';
         },
         attachCustomerToOrderDirect: async (args) => {
           const target = (shopRef.current.orders || []).find((o) => o.token_no === Number(args.token_no));
@@ -1126,8 +1153,8 @@ function App() {
                     if (!editing) return;
                     const p = product(line.id);
                     const quantity = Number(editing.quantity);
-                    if (!p || quantity <= 0 || quantity > available(p)) {
-                      note('Check available stock for ' + (p?.name || 'item'));
+                    if (!p || quantity <= 0) {
+                      note('Enter a positive quantity for ' + (p?.name || 'item'));
                       return;
                     }
                     replaceBill({

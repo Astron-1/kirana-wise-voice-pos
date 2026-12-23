@@ -164,7 +164,7 @@ function dayAgoString(daysAgo) {
   return d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 }
 
-export function seedShop(shop) {
+export function seedShop(shop, options = { includeDemoHistory: true }) {
   shop.db.exec('BEGIN IMMEDIATE');
   let addedProducts = 0;
   let addedSales = 0;
@@ -185,44 +185,46 @@ export function seedShop(shop) {
       }
     }
 
-    const byName = new Map(shop.db.prepare('SELECT id, name, unit, price FROM products').all().map((p) => [p.name, p]));
-    const saleExists = shop.db.prepare('SELECT 1 FROM sales WHERE id = ?');
-    const insertSale = shop.db.prepare('INSERT INTO sales(id, shop_id, payload, total, day) VALUES (?, ?, ?, ?, ?)');
+    if (options.includeDemoHistory !== false) {
+      const byName = new Map(shop.db.prepare('SELECT id, name, unit, price FROM products').all().map((p) => [p.name, p]));
+      const saleExists = shop.db.prepare('SELECT 1 FROM sales WHERE id = ?');
+      const insertSale = shop.db.prepare('INSERT INTO sales(id, shop_id, payload, total, day) VALUES (?, ?, ?, ?, ?)');
 
-    historicalOrders.forEach((order, idx) => {
-      const billId = `momora-bill-${String(idx + 1).padStart(2, '0')}`;
-      if (saleExists.get(billId)) return;
-      const lines = [];
-      let total = 0;
-      for (const [name, quantity] of order.items) {
-        const p = byName.get(name);
-        if (!p) continue;
-        lines.push({ id: p.id, quantity });
-        total += Math.round(p.price * quantity);
-      }
-      if (lines.length > 0) {
-        insertSale.run(billId, 'momora', JSON.stringify(lines), total, dayAgoString(order.daysAgo));
-        addedSales++;
-      }
-    });
+      historicalOrders.forEach((order, idx) => {
+        const billId = `momora-bill-${String(idx + 1).padStart(2, '0')}`;
+        if (saleExists.get(billId)) return;
+        const lines = [];
+        let total = 0;
+        for (const [name, quantity] of order.items) {
+          const p = byName.get(name);
+          if (!p) continue;
+          lines.push({ id: p.id, quantity });
+          total += Math.round(p.price * quantity);
+        }
+        if (lines.length > 0) {
+          insertSale.run(billId, 'momora', JSON.stringify(lines), total, dayAgoString(order.daysAgo));
+          addedSales++;
+        }
+      });
 
-    // Seed 4 active running orders only if orders table is empty
-    const orderCount = shop.db.prepare('SELECT count(*) AS cnt FROM orders').get().cnt;
-    if (orderCount === 0) {
-      const samples = [
-        { label: 'Table 2', items: [['Veg Momos (Full)', 1], ['Hot Coffee', 2]] },
-        { label: 'Parcel · Rahul', items: [['Friends Combo', 1], ['Classic Cold Coffee', 1]] },
-        { label: 'Table 5', items: [['Malai Veg Momos', 1], ['Double Masala Maggie', 1]] },
-        { label: 'Walk-in', items: [['Peri Peri Combo', 1]] },
-      ];
-      for (const s of samples) {
-        const lines = s.items
-          .map(([n, q]) => {
-            const p = byName.get(n);
-            return p ? { id: p.id, quantity: q } : null;
-          })
-          .filter(Boolean);
-        if (lines.length) shop.createOrder({ label: s.label, lines });
+      // Seed 4 active running orders only if orders table is empty
+      const orderCount = shop.db.prepare('SELECT count(*) AS cnt FROM orders').get().cnt;
+      if (orderCount === 0) {
+        const samples = [
+          { label: 'Table 2', items: [['Veg Momos (Full)', 1], ['Hot Coffee', 2]] },
+          { label: 'Parcel · Rahul', items: [['Friends Combo', 1], ['Classic Cold Coffee', 1]] },
+          { label: 'Table 5', items: [['Malai Veg Momos', 1], ['Double Masala Maggie', 1]] },
+          { label: 'Walk-in', items: [['Peri Peri Combo', 1]] },
+        ];
+        for (const s of samples) {
+          const lines = s.items
+            .map(([n, q]) => {
+              const p = byName.get(n);
+              return p ? { id: p.id, quantity: q } : null;
+            })
+            .filter(Boolean);
+          if (lines.length) shop.createOrder({ label: s.label, lines });
+        }
       }
     }
 

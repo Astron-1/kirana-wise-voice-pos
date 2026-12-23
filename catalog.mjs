@@ -276,13 +276,27 @@ export const findCustomerTool = {
 
 export const saveCustomerTool = {
   name: 'save_customer',
-  description: 'Add or update a customer using mobile number, name, or both. Automatically assigns a tag_id like C-001.',
+  description: 'Add a new customer OR update an existing customer (pass id or query to match by name/mobile/tag_id). Automatically assigns a tag_id like C-001.',
   parameters: {
     type: 'OBJECT',
     properties: {
+      id: { type: 'STRING' },
+      query: { type: 'STRING', description: 'Optional existing customer name, mobile, or tag_id to update.' },
       name: { type: 'STRING' },
       phone: { type: 'STRING' },
       notes: { type: 'STRING' },
+    },
+  },
+};
+
+export const deleteCustomerTool = {
+  name: 'delete_customer',
+  description: 'Delete a customer by id or query (name, mobile, last 2-4 digits, or tag_id like C-001).',
+  parameters: {
+    type: 'OBJECT',
+    properties: {
+      id: { type: 'STRING' },
+      query: { type: 'STRING' },
     },
   },
 };

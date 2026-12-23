@@ -5,7 +5,7 @@ import path from 'node:path';
 import { ledger, check } from './ledger.mjs';
 import { interpret, liveSession, synthesizeSpeech } from './providers.mjs';
 import { seedShop } from './seed.mjs';
-import { restoreFromGitHub, uploadToGitHub } from './githubBackup.mjs';
+import { restoreFromCloud, uploadToCloud } from './cloudBackup.mjs';
 import {
   clearSessionCookieHeader,
   ensureAuthDefaults,
@@ -19,7 +19,7 @@ import {
 const directory = process.env.DATA_DIR || 'data';
 await mkdir(directory, { recursive: true });
 const dbFile = path.join(directory, 'shop.sqlite');
-await restoreFromGitHub(dbFile);
+await restoreFromCloud(dbFile);
 const shop = ledger(dbFile);
 if (shop.state().products.length === 0) {
   seedShop(shop);
@@ -37,16 +37,17 @@ async function createCompressedBackup(prefix) {
   const gz = gzipSync(raw, { level: 9 });
   const outPath = path.join(backupDir, `${prefix}.sqlite.gz`);
   await writeFile(outPath, gz);
+  let cloud = null;
   if (prefix === 'hourly-latest') {
-    await uploadToGitHub(gz, `chore: sync momora backup (${new Date().toISOString()})`);
+    cloud = await uploadToCloud(gz, `chore: sync momora backup (${new Date().toISOString()})`);
   }
-  return outPath;
+  return { outPath, cloud };
 }
 
 async function runScheduledBackups() {
   try {
     const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-    await createCompressedBackup('hourly-latest');
+    const hourly = await createCompressedBackup('hourly-latest');
     await createCompressedBackup(`daily-${todayStr}`);
     // Prune daily backups older than 7 days to keep storage tiny
     const files = await readdir(path.join(directory, 'backups')).catch(() => []);
@@ -55,8 +56,9 @@ async function runScheduledBackups() {
       const oldest = dailies.shift();
       if (oldest) await unlink(path.join(directory, 'backups', oldest)).catch(() => {});
     }
-  } catch {
-    // ignore background backup errors
+    return hourly.cloud;
+  } catch (err) {
+    return { configured: false, synced: false, error: err.message };
   }
 }
 
@@ -226,6 +228,12 @@ const server = http.createServer(async (req, res) => {
         const id = url.pathname.slice('/api/offers/'.length);
         return json({ offers: shop.deleteOffer(id) });
       }
+      if (req.method === 'DELETE' && url.pathname.startsWith('/api/customers/')) {
+        const id = url.pathname.slice('/api/customers/'.length);
+        const customers = shop.deleteCustomer(id);
+        scheduleBackup();
+        return json({ customers });
+      }
 
       const body = await readBody();
 
@@ -299,9 +307,26 @@ const server = http.createServer(async (req, res) => {
         scheduleBackup();
         return json(out);
       }
+      if (url.pathname.startsWith('/api/customers/')) {
+        const id = url.pathname.slice('/api/customers/'.length);
+        const out = { customer: shop.saveCustomer({ ...body, id }) };
+        scheduleBackup();
+        return json(out);
+      }
       if (url.pathname === '/api/admin/backup') {
+        const cloud = await runScheduledBackups();
+        return json({ ok: true, path: 'data/backups/hourly-latest.sqlite.gz', cloud, at: new Date().toISOString() });
+      }
+      if (url.pathname === '/api/admin/reset') {
+        const mode = body.mode === 'reseed_menu' ? 'reseed_menu' : body.mode === 'clear_all' ? 'clear_all' : 'clear_activity';
+        if (mode === 'reseed_menu') {
+          shop.resetData('clear_all');
+          seedShop(shop, { includeDemoHistory: false });
+        } else {
+          shop.resetData(mode);
+        }
         await runScheduledBackups();
-        return json({ ok: true, path: 'data/backups/hourly-latest.sqlite.gz', at: new Date().toISOString() });
+        return json({ ok: true, state: shop.state() });
       }
       if (url.pathname === '/api/orders') {
         const out = { orders: shop.createOrder(body) };
@@ -358,6 +383,7 @@ const server = http.createServer(async (req, res) => {
             onToggleAvailability: (id, avail) => shop.setProductAvailability(id, avail),
             onFindCustomers: (q) => shop.listCustomers(q),
             onSaveCustomer: (c) => shop.saveCustomer(c),
+            onDeleteCustomer: (id) => shop.deleteCustomer(id),
             onAddProduct: (p) => {
               shop.product(p);
               return shop.state();

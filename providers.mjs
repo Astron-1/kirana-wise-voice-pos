@@ -24,6 +24,7 @@ import {
   listOffersTool,
   findCustomerTool,
   saveCustomerTool,
+  deleteCustomerTool,
   attachCustomerToOrderTool,
   findProducts,
   preMatchProducts,
@@ -373,11 +374,35 @@ function executeServerTool(name, args, state, context) {
       })),
     };
   } else if (name === 'save_customer' && context.onSaveCustomer) {
-    const saved = context.onSaveCustomer(args || {});
+    let targetId = args?.id;
+    let existing;
+    if (!targetId && args?.query && context.onFindCustomers) {
+      const found = context.onFindCustomers(args.query);
+      if (found.length) {
+        existing = found[0];
+        targetId = existing.id;
+      }
+    }
+    const saved = context.onSaveCustomer({
+      ...(targetId ? { id: targetId } : {}),
+      name: args?.name ?? existing?.name ?? '',
+      phone: args?.phone ?? existing?.phone ?? '',
+      notes: args?.notes ?? existing?.notes ?? '',
+    });
     response = {
       ok: true,
       customer: { id: saved.id, tag_id: saved.tag_id, name: saved.name, phone: saved.phone, last4: saved.phone ? saved.phone.slice(-4) : '' },
     };
+  } else if (name === 'delete_customer' && context.onDeleteCustomer) {
+    let targetId = args?.id;
+    if (!targetId && args?.query && context.onFindCustomers) {
+      const found = context.onFindCustomers(args.query);
+      if (!found.length) throw Error(`Customer "${args.query}" not found.`);
+      targetId = found[0].id;
+    }
+    if (!targetId) throw Error('Specify customer id or query to delete.');
+    context.onDeleteCustomer(targetId);
+    response = { ok: true, deletedId: targetId };
   } else if (name === 'attach_customer_to_order' && context.onUpdateOrder && context.onFindCustomers) {
     const orders = state.currentOrders || context.orders || [];
     const target = orders.find((o) => Number(o.token_no) === Number(args?.token_no));
@@ -528,6 +553,7 @@ export async function interpret(input, products, today, context = {}) {
     listOffersTool,
     findCustomerTool,
     saveCustomerTool,
+    deleteCustomerTool,
     attachCustomerToOrderTool,
   ];
   const serverToolNames = serverTools.map((t) => t.name);

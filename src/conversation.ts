@@ -24,6 +24,7 @@ import {
   listOffersTool,
   findCustomerTool,
   saveCustomerTool,
+  deleteCustomerTool,
   attachCustomerToOrderTool,
   findProducts,
   reportsInRupees,
@@ -75,7 +76,8 @@ type Conversation = {
   cancelOrderDirect?: (tokenNo: number) => Promise<string>;
   toggleAvailabilityDirect?: (id: string, available: boolean) => Promise<string>;
   findCustomerDirect?: (query: string) => Promise<unknown[]>;
-  saveCustomerDirect?: (args: { name?: string; phone?: string; notes?: string }) => Promise<unknown>;
+  saveCustomerDirect?: (args: { id?: string; query?: string; name?: string; phone?: string; notes?: string }) => Promise<unknown>;
+  deleteCustomerDirect?: (args: { id?: string; query?: string }) => Promise<string>;
   attachCustomerToOrderDirect?: (args: { token_no: number; query?: string; customer_id?: string }) => Promise<string>;
   onApplyDiscount?: (args: {
     target: 'item' | 'bill';
@@ -256,6 +258,7 @@ export async function conversation(options: Conversation) {
                 listOffersTool,
                 findCustomerTool,
                 saveCustomerTool,
+                deleteCustomerTool,
                 attachCustomerToOrderTool,
                 navigateViewTool,
                 endSessionTool,
@@ -468,6 +471,9 @@ export async function conversation(options: Conversation) {
                     } else if (call.name === 'save_customer') {
                       const saved = await options.saveCustomerDirect?.(call.args || {});
                       response = { ok: true, customer: saved };
+                    } else if (call.name === 'delete_customer') {
+                      const msgText = await options.deleteCustomerDirect?.(call.args || {});
+                      response = { ok: true, result: msgText };
                     } else if (call.name === 'attach_customer_to_order') {
                       const msgText = await options.attachCustomerToOrderDirect?.(call.args);
                       options.onNavigate?.('Orders');

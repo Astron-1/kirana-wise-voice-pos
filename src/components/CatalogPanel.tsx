@@ -5,7 +5,7 @@ import { Input } from './ui/input';
 import { Button } from './ui/button';
 import { Badge } from './ui/badge';
 import type { Line, Product } from '../types';
-import { available, money } from '../lib/format';
+import { money } from '../lib/format';
 
 type CatalogPanelProps = {
   products: Product[];
@@ -101,8 +101,8 @@ export function CatalogPanel({
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
             {visibleProducts.map((p) => {
               const inBill = billLines.find((l) => l.id === p.id)?.quantity || 0;
-              const stockLeft = available(p);
-              const disabled = locked || stockLeft <= inBill;
+              const isSoldOut = p.available === false;
+              const disabled = locked || isSoldOut;
               return (
                 <button
                   key={p.id}
@@ -130,10 +130,11 @@ export function CatalogPanel({
                       <span className="font-medium text-stone-700">
                         {money(p.price)}/{p.unit}
                       </span>
-                      <span>·</span>
-                      <span className={stockLeft <= 2 ? 'text-amber-700 font-medium' : ''}>
-                        {stockLeft} {p.unit} left
-                      </span>
+                      {isSoldOut && (
+                        <span className="rounded bg-red-50 px-1.5 py-0.5 text-[10px] font-semibold text-red-700 border border-red-200">
+                          Sold Out
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div className="flex flex-col items-end gap-1">

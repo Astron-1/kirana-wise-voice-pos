@@ -251,7 +251,6 @@ export function BillPanel({
                         type="number"
                         min={p?.unit === 'kg' ? 0.001 : 1}
                         step={p?.unit === 'kg' ? 0.001 : 1}
-                        max={p ? available(p) : undefined}
                         value={editing.quantity}
                         onChange={(e) => onEditChange(e.target.value)}
                         className="h-8 w-24 text-xs"

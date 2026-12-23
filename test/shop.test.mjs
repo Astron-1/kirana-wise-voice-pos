@@ -6,6 +6,7 @@ import { seedShop } from '../seed.mjs';
 import { preMatchProducts } from '../catalog.mjs';
 import { ensureAuthDefaults, hashPin, signSession, verifyPin, verifySession } from '../auth.mjs';
 import { restoreFromGitHub, uploadToGitHub } from '../githubBackup.mjs';
+import { restoreFromCloud, uploadToCloud } from '../cloudBackup.mjs';
 import { gzipSync } from 'node:zlib';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
@@ -21,10 +22,14 @@ test('sale, retry, atomic rollback and stock receipt',()=>{
  assert.equal(shop.state().today,9000);
  assert.deepEqual(shop.history(0),{hasMore:false,sales:[{id:'demo',day:shop.history(0).sales[0].day,total:9000,lines:bill.lines}]});
  assert.deepEqual(shop.state().products.map(x=>x.stock),[8500,11]);
+ shop.setProductAvailability(milk.id,false);
  assert.throws(()=>shop.sale({id:'other',lines:[bill.lines[0],{id:milk.id,quantity:40}]}));
- assert.deepEqual(shop.state().products.map(x=>x.stock),[8500,11]);
+ shop.setProductAvailability(milk.id,true);
+ // Unlimited plates allowed when available
+ shop.sale({id:'bulk-cafe',lines:[{id:milk.id,quantity:40}]});
+ assert.equal(shop.state().products[1].stock,0);
  shop.receive({id:milk.id,quantity:2});
- assert.equal(shop.state().products[1].stock,13);
+ assert.equal(shop.state().products[1].stock,2);
  shop.db.close();
 });
 
@@ -394,6 +399,21 @@ test('customer management assigns tag_id, matches last-4 digits, and attaches to
    });
    const updated=shop.listOrders().find(o=>o.id===order.id);
    assert.equal(updated.customer_id,saved.id);
+
+   // Edit & delete customer via AI tools
+   let custStep=0;
+   t.mock.method(globalThis,'fetch',async()=>{
+     custStep++;
+     if(custStep===1)return Response.json({candidates:[{content:{role:'model',parts:[{functionCall:{name:'save_customer',args:{query:'3210',name:'Priya Sharma'}}}]}}]});
+     if(custStep===2)return Response.json({candidates:[{content:{role:'model',parts:[{functionCall:{name:'delete_customer',args:{query:'C-001'}}}]}}]});
+     return Response.json({candidates:[{content:{role:'model',parts:[{functionCall:{name:'counter_action',args:{action:'answer',transcript:'delete C-001',reply:'Deleted.'}}}]}}]});
+   });
+   await interpret({provider:'gemini',text:'rename Priya and delete C-001',lines:[]},shop.state().products,0,{
+     onFindCustomers:(q)=>shop.listCustomers(q),
+     onSaveCustomer:(c)=>shop.saveCustomer(c),
+     onDeleteCustomer:(id)=>shop.deleteCustomer(id),
+   });
+   assert.equal(shop.listCustomers().length,0);
  } finally {shop.db.close()}
 });
 
@@ -418,7 +438,7 @@ test('GitHub private repo backup uploads and restores gzipped SQLite cleanly',as
  });
 
  const ok=await uploadToGitHub(sampleGz,'test backup');
- assert.equal(ok,true);
+ assert.equal(ok.synced,true);
  assert.equal(uploadedBase64,sampleGz.toString('base64'));
 
  const tmpDir=await mkdtemp(path.join(os.tmpdir(),'momora-gh-'));
@@ -428,6 +448,65 @@ test('GitHub private repo backup uploads and restores gzipped SQLite cleanly',as
    assert.equal(restored,true);
    const contents=await readFile(target,'utf8');
    assert.equal(contents,'SQLite format 3\0test');
+ } finally {
+   await rm(tmpDir,{recursive:true,force:true});
+ }
+});
+
+test('resetData clears demo sales/orders/customers and clean reseed loads menu with zero fake sales',()=>{
+ const shop=ledger(':memory:');
+ try {
+   seedShop(shop);
+   assert.ok(shop.listOrders().length>0);
+   assert.ok(shop.history(0).sales.length>0);
+   shop.saveCustomer({name:'Test User'});
+
+   const afterClear=shop.resetData('clear_activity');
+   assert.equal(afterClear.orders.length,0);
+   assert.equal(afterClear.today,0);
+   assert.equal(shop.listCustomers().length,0);
+   assert.ok(afterClear.products.length>=60);
+
+   shop.resetData('clear_all');
+   seedShop(shop,{includeDemoHistory:false});
+   const clean=shop.state();
+   assert.ok(clean.products.length>=60);
+   assert.ok(clean.offers.length>=4);
+   assert.equal(clean.orders.length,0);
+   assert.equal(shop.history(0).sales.length,0);
+ } finally {shop.db.close()}
+});
+
+test('Supabase Storage backup uploads and restores gzipped SQLite cleanly',async t=>{
+ const prevUrl=process.env.SUPABASE_URL;
+ const prevKey=process.env.SUPABASE_SERVICE_KEY;
+ process.env.SUPABASE_URL='https://demo.supabase.co';
+ process.env.SUPABASE_SERVICE_KEY='sb-service-key';
+ t.after(()=>{
+   if(prevUrl)process.env.SUPABASE_URL=prevUrl;else delete process.env.SUPABASE_URL;
+   if(prevKey)process.env.SUPABASE_SERVICE_KEY=prevKey;else delete process.env.SUPABASE_SERVICE_KEY;
+ });
+
+ const sampleGz=gzipSync(Buffer.from('SQLite format 3\0sb'));
+ t.mock.method(globalThis,'fetch',async(url,opts)=>{
+   assert.match(url,/https:\/\/demo\.supabase\.co\/storage\/v1\/object\/momora-backups\/momora-latest\.sqlite\.gz/);
+   if(opts?.method==='POST'){
+     return Response.json({Key:'momora-backups/momora-latest.sqlite.gz'});
+   }
+   return new Response(sampleGz,{status:200});
+ });
+
+ const up=await uploadToCloud(sampleGz);
+ assert.equal(up.provider,'supabase');
+ assert.equal(up.synced,true);
+
+ const tmpDir=await mkdtemp(path.join(os.tmpdir(),'momora-sb-'));
+ try {
+   const target=path.join(tmpDir,'shop.sqlite');
+   const restored=await restoreFromCloud(target);
+   assert.equal(restored,true);
+   const contents=await readFile(target,'utf8');
+   assert.equal(contents,'SQLite format 3\0sb');
  } finally {
    await rm(tmpDir,{recursive:true,force:true});
  }

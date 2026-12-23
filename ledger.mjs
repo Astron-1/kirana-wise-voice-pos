@@ -314,11 +314,37 @@ export function ledger(file, defaultShopId = 'momora') {
     return db.prepare('SELECT * FROM customers WHERE id=?').get(id);
   }
 
+  function deleteCustomer(id, shopId = defaultShopId) {
+    const existing = db.prepare('SELECT id FROM customers WHERE id=? AND shop_id=?').get(id, shopId);
+    check(existing, 'Customer not found.');
+    db.prepare('DELETE FROM customers WHERE id=? AND shop_id=?').run(id, shopId);
+    return listCustomers('', shopId);
+  }
+
   function backupTo(targetFile) {
     mkdirSync(path.dirname(targetFile), { recursive: true });
     const escaped = String(targetFile).replace(/'/g, "''");
     db.exec(`VACUUM INTO '${escaped}'`);
     return targetFile;
+  }
+
+  function resetData(mode = 'clear_activity', shopId = defaultShopId) {
+    check(mode === 'clear_activity' || mode === 'clear_all', 'Unsupported reset mode.');
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare('DELETE FROM orders WHERE shop_id=?').run(shopId);
+      db.prepare('DELETE FROM sales WHERE shop_id=?').run(shopId);
+      db.prepare('DELETE FROM customers WHERE shop_id=?').run(shopId);
+      if (mode === 'clear_all') {
+        db.prepare('DELETE FROM products WHERE shop_id=?').run(shopId);
+        db.prepare('DELETE FROM offers WHERE shop_id=?').run(shopId);
+      }
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+    return state(shopId);
   }
 
   function listOrders(shopId = defaultShopId) {
@@ -434,15 +460,18 @@ export function ledger(file, defaultShopId = 'momora') {
         for (const line of lines) {
           const p = db.prepare('SELECT * FROM products WHERE id=?').get(line.id);
           check(p, 'Unknown product.');
+          check(p.available !== 0, p.name + ' is currently marked Sold Out.');
           const scale = p.unit === 'kg' ? 1000 : 1;
           const qty = scaled(line.quantity, scale);
-          check(qty > 0 && qty <= p.stock, 'Insufficient stock for ' + p.name);
+          check(qty > 0, 'Enter a positive quantity for ' + p.name);
           const unitPrice = line.unitPrice !== undefined ? scaled(line.unitPrice / 100, 100) : p.price;
           check(unitPrice > 0, 'Invalid item rate.');
           check(Number.isSafeInteger(qty * unitPrice), 'Line amount is too large.');
           total += Math.round((qty * unitPrice) / scale);
           check(Number.isSafeInteger(total), 'Bill amount is too large.');
-          db.prepare('UPDATE products SET stock=stock-? WHERE id=?').run(qty, p.id);
+          if (p.stock > 0) {
+            db.prepare('UPDATE products SET stock=max(0, stock-?) WHERE id=?').run(qty, p.id);
+          }
         }
         const billDiscount = Math.max(0, Math.min(total, Math.round(Number(discount || 0))));
         total = Math.max(0, total - billDiscount);
@@ -572,7 +601,9 @@ export function ledger(file, defaultShopId = 'momora') {
     deleteOffer,
     listCustomers,
     saveCustomer,
+    deleteCustomer,
     backupTo,
+    resetData,
     listOrders,
     createOrder,
     updateOrder,

@@ -63,7 +63,15 @@ let uploadChain = Promise.resolve();
 
 export function uploadToGitHub(gzBuffer, commitMessage = 'chore: auto-backup momora sqlite') {
   const cfg = getGitHubConfig();
-  if (!cfg) return Promise.resolve(false);
+  if (!cfg) {
+    return Promise.resolve({
+      configured: false,
+      synced: false,
+      error: 'GITHUB_BACKUP_TOKEN or GITHUB_BACKUP_REPO not set in environment.',
+    });
+  }
+
+  let lastResult = { configured: true, synced: false, repo: cfg.repo, branch: cfg.branch, path: cfg.filePath };
 
   uploadChain = uploadChain
     .then(async () => {
@@ -91,14 +99,18 @@ export function uploadToGitHub(gzBuffer, commitMessage = 'chore: auto-backup mom
       });
       if (!putRes.ok) {
         const errText = await putRes.text().catch(() => '');
-        console.error(`GitHub backup upload failed: HTTP ${putRes.status} ${errText.slice(0, 120)}`);
-        return false;
+        const msg = `GitHub HTTP ${putRes.status}: ${errText.slice(0, 140)}`;
+        console.error('GitHub backup upload failed:', msg);
+        lastResult = { ...lastResult, synced: false, error: msg };
+        return lastResult;
       }
-      return true;
+      lastResult = { ...lastResult, synced: true };
+      return lastResult;
     })
     .catch((err) => {
       console.error('GitHub backup upload error:', err.message);
-      return false;
+      lastResult = { ...lastResult, synced: false, error: err.message };
+      return lastResult;
     });
 
   return uploadChain;
