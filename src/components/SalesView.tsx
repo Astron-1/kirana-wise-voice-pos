@@ -112,10 +112,10 @@ export function SalesView({
                   key={s.id}
                   type="button"
                   onClick={() => setSelected(s)}
-                  className="flex w-full items-center justify-between gap-4 bg-white px-4 py-3.5 text-left hover:bg-emerald-50/40 transition-colors cursor-pointer"
+                  className="flex w-full items-center justify-between gap-4 bg-white px-4 py-3.5 text-left hover:bg-yellow-50/40 transition-colors cursor-pointer"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-900">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-yellow-50 text-zinc-950">
                       <ReceiptText className="h-4 w-4" />
                     </div>
                     <div className="min-w-0">
@@ -131,7 +131,7 @@ export function SalesView({
                   </div>
                   <div className="text-right">
                     <div className="font-bold text-stone-900">{money(s.total)}</div>
-                    <span className="text-xs text-emerald-800 font-medium">View bill →</span>
+                    <span className="text-xs text-zinc-900 font-medium">View bill →</span>
                   </div>
                 </button>
               ))}
@@ -184,9 +184,9 @@ export function SalesView({
               })}
             </div>
 
-            <div className="flex items-center justify-between rounded-xl bg-emerald-50 px-4 py-3 border border-emerald-200">
-              <span className="font-semibold text-emerald-950">Total Paid</span>
-              <strong className="text-xl font-bold text-emerald-950">{money(selected.total)}</strong>
+            <div className="flex items-center justify-between rounded-xl bg-yellow-50 px-4 py-3 border border-yellow-300">
+              <span className="font-semibold text-zinc-950">Total Paid</span>
+              <strong className="text-xl font-bold text-zinc-950">{money(selected.total)}</strong>
             </div>
 
             <div className="flex flex-wrap gap-2 pt-1 print:hidden">

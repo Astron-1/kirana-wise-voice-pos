@@ -4,3 +4,4 @@ dist/
 data/
 .env
 /AGENT-HANDOFF.local.txt
+archives/

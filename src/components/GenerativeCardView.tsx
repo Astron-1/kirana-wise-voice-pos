@@ -18,10 +18,10 @@ export function GenerativeCardView({ card, onNavigate }: GenerativeCardViewProps
       const top = (r.topProducts || []).slice(0, 6);
       const maxRev = Math.max(1, ...top.map((p) => p.revenue));
       return (
-        <div className="rounded-xl border border-emerald-200 bg-white p-4 shadow-xs space-y-3">
+        <div className="rounded-xl border border-yellow-300 bg-white p-4 shadow-xs space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-sm font-semibold text-emerald-950">
-              <TrendingUp className="h-4 w-4 text-emerald-700" />
+            <div className="flex items-center gap-2 text-sm font-semibold text-zinc-950">
+              <TrendingUp className="h-4 w-4 text-amber-700" />
               <span>Top Selling Products (30 Days)</span>
             </div>
             {onNavigate && (
@@ -48,7 +48,7 @@ export function GenerativeCardView({ card, onNavigate }: GenerativeCardViewProps
                       <span className="font-semibold text-stone-900 shrink-0">{money(item.revenue)}</span>
                     </div>
                     <div className="h-1.5 w-full rounded-full bg-stone-100 overflow-hidden">
-                      <div className="h-full rounded-full bg-emerald-700" style={{ width: `${pct}%` }} />
+                      <div className="h-full rounded-full bg-zinc-950" style={{ width: `${pct}%` }} />
                     </div>
                   </div>
                 );
@@ -62,10 +62,10 @@ export function GenerativeCardView({ card, onNavigate }: GenerativeCardViewProps
     const maxRev = Math.max(1, ...recentDays.map((d) => d.total));
 
     return (
-      <div className="rounded-xl border border-emerald-200 bg-white p-4 shadow-xs space-y-3">
+      <div className="rounded-xl border border-yellow-300 bg-white p-4 shadow-xs space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-sm font-semibold text-emerald-950">
-            <TrendingUp className="h-4 w-4 text-emerald-700" />
+          <div className="flex items-center gap-2 text-sm font-semibold text-zinc-950">
+            <TrendingUp className="h-4 w-4 text-amber-700" />
             <span>Live Sales Snapshot</span>
           </div>
           {onNavigate && (
@@ -76,10 +76,10 @@ export function GenerativeCardView({ card, onNavigate }: GenerativeCardViewProps
         </div>
 
         <div className="grid grid-cols-3 gap-2">
-          <div className="rounded-lg bg-emerald-50/70 p-2.5 border border-emerald-100">
+          <div className="rounded-lg bg-yellow-50/70 p-2.5 border border-yellow-200">
             <div className="text-[11px] text-stone-500">Today</div>
             <div className="text-base font-bold text-stone-900">{money(r.today.total)}</div>
-            <div className="text-[11px] text-emerald-800">{r.today.count} bills</div>
+            <div className="text-[11px] text-zinc-900">{r.today.count} bills</div>
           </div>
           <div className="rounded-lg bg-stone-50 p-2.5 border border-stone-200/70">
             <div className="text-[11px] text-stone-500">7 Days</div>
@@ -102,7 +102,7 @@ export function GenerativeCardView({ card, onNavigate }: GenerativeCardViewProps
                 return (
                   <div key={d.day} className="flex-1 flex flex-col items-center gap-1" title={`${d.day}: ${money(d.total)}`}>
                     <div className="w-full flex items-end justify-center h-12 bg-stone-100 rounded-md overflow-hidden">
-                      <div className="w-full bg-emerald-700 rounded-t-sm transition-all" style={{ height: `${h}%` }} />
+                      <div className="w-full bg-zinc-950 rounded-t-sm transition-all" style={{ height: `${h}%` }} />
                     </div>
                     <span className="text-[10px] text-stone-400">{d.day.slice(5)}</span>
                   </div>
@@ -120,7 +120,7 @@ export function GenerativeCardView({ card, onNavigate }: GenerativeCardViewProps
       <div className="rounded-xl border border-stone-200 bg-white p-4 shadow-xs space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm font-semibold text-stone-900">
-            <ReceiptText className="h-4 w-4 text-emerald-700" />
+            <ReceiptText className="h-4 w-4 text-amber-700" />
             <span>Recent Saved Bills</span>
           </div>
           {onNavigate && (
@@ -168,7 +168,7 @@ export function GenerativeCardView({ card, onNavigate }: GenerativeCardViewProps
           )}
         </div>
         {card.data.length === 0 ? (
-          <p className="text-xs text-emerald-800">All items have healthy stock levels.</p>
+          <p className="text-xs text-zinc-900">All items have healthy stock levels.</p>
         ) : (
           <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
             {card.data.map((item) => (
@@ -214,13 +214,13 @@ export function GenerativeCardView({ card, onNavigate }: GenerativeCardViewProps
   if (card.type === 'inventory_updated') {
     const { operation, item, quantity } = card.data;
     return (
-      <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5 shadow-xs flex items-center justify-between gap-3">
+      <div className="rounded-xl border border-yellow-300 bg-yellow-50/50 p-3.5 shadow-xs flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-900 text-white">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-950 text-yellow-400">
             <PackageCheck className="h-4 w-4" />
           </div>
           <div className="text-xs">
-            <div className="font-semibold text-emerald-950">{operation}</div>
+            <div className="font-semibold text-zinc-950">{operation}</div>
             {item?.name && (
               <div className="text-stone-700">
                 {item.name}

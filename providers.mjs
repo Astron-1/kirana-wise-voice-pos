@@ -12,6 +12,19 @@ import {
   saveNicknameTool,
   printReceiptTool,
   applyDiscountTool,
+  listRunningOrdersTool,
+  createOrderTool,
+  addToOrderTool,
+  markOrderItemServedTool,
+  markOrderReadyTool,
+  updateOrderItemTool,
+  settleOrderTool,
+  cancelOrderTool,
+  toggleAvailabilityTool,
+  listOffersTool,
+  findCustomerTool,
+  saveCustomerTool,
+  attachCustomerToOrderTool,
   findProducts,
   preMatchProducts,
   reportsInRupees,
@@ -30,7 +43,7 @@ async function post(url, headers, body, label) {
 
 export async function liveSession(keys = {}) {
   const key = keys.geminiKey || process.env.GEMINI_API_KEY;
-  check(key, 'Gemini API key not set. Add it in 🔑 Settings (top right) or .env to use Live mode.');
+  check(key, 'Gemini API key not configured on server. Set it in Admin Settings or .env.');
   const token = await post(
     'https://generativelanguage.googleapis.com/v1beta/auth_tokens',
     { 'content-type': 'application/json', 'x-goog-api-key': key },
@@ -38,7 +51,7 @@ export async function liveSession(keys = {}) {
     'Gemini Live'
   );
   check(token.name, 'Gemini did not issue a live session token.');
-  return { token: token.name, model: process.env.GEMINI_LIVE_MODEL || 'gemini-3.8-live' };
+  return { token: token.name, model: keys.geminiLiveModel || process.env.GEMINI_LIVE_MODEL || 'gemini-3.8-live' };
 }
 
 /**
@@ -229,6 +242,156 @@ function executeServerTool(name, args, state, context) {
   } else if (name === 'print_receipt') {
     response = { ok: true, printReceiptId: args?.id || 'latest' };
     state.printReceipt = args?.id || 'latest';
+  } else if (name === 'list_running_orders') {
+    const orders = state.currentOrders || context.orders || [];
+    state.autoView = 'Orders';
+    response = {
+      orders: orders.map((o) => ({
+        token_no: o.token_no,
+        label: o.label,
+        status: o.status,
+        items: (o.lines || []).map((l) => {
+          const p = state.currentProducts.find((prod) => prod.id === l.id);
+          return { id: l.id, name: p?.name || l.id, quantity: l.quantity, served: Boolean(l.served) };
+        }),
+      })),
+    };
+  } else if (name === 'create_order' && context.onCreateOrder) {
+    state.updatedShop = context.onCreateOrder(args);
+    state.currentOrders = state.updatedShop.orders;
+    const latest = state.currentOrders[state.currentOrders.length - 1];
+    response = {
+      ok: true,
+      token_no: latest?.token_no,
+      label: latest?.label,
+      note: `Order #${latest?.token_no} created. For follow-up additions, call add_to_order(token_no=${latest?.token_no}) with ONLY the newly requested items.`,
+    };
+  } else if (name === 'add_to_order' && context.onUpdateOrder) {
+    const orders = state.currentOrders || context.orders || [];
+    const target = orders.find((o) => Number(o.token_no) === Number(args?.token_no));
+    if (!target) throw Error(`Order #${args?.token_no} not found.`);
+    const merged = [...(target.lines || [])];
+    for (const incoming of args?.lines || []) {
+      const idx = merged.findIndex((l) => l.id === incoming.id && !l.served);
+      if (idx >= 0) merged[idx] = { ...merged[idx], quantity: merged[idx].quantity + incoming.quantity };
+      else merged.push({ id: incoming.id, quantity: incoming.quantity, served: false });
+    }
+    state.updatedShop = context.onUpdateOrder(target.id, { lines: merged, status: 'preparing' });
+    state.currentOrders = state.updatedShop.orders;
+    response = { ok: true, token_no: target.token_no, lines: merged };
+  } else if (name === 'mark_order_item_served' && context.onUpdateOrder) {
+    const orders = state.currentOrders || context.orders || [];
+    const target = orders.find((o) => Number(o.token_no) === Number(args?.token_no));
+    if (!target) throw Error(`Order #${args?.token_no} not found.`);
+    const servedVal = args?.served === undefined ? true : Boolean(args.served);
+    let matched = false;
+    const nextLines = (target.lines || []).map((l) => {
+      if (args?.all || l.id === args?.product_id) {
+        matched = true;
+        return { ...l, served: servedVal };
+      }
+      return l;
+    });
+    if (!matched) throw Error(`Item not found in Order #${args?.token_no}.`);
+    state.updatedShop = context.onUpdateOrder(target.id, { lines: nextLines });
+    state.currentOrders = state.updatedShop.orders;
+    response = { ok: true, token_no: target.token_no, served: servedVal, count: nextLines.length };
+  } else if (name === 'mark_order_ready' && context.onUpdateOrder) {
+    const orders = state.currentOrders || context.orders || [];
+    const targets = args?.all
+      ? orders.filter((o) => o.status !== 'ready')
+      : Array.isArray(args?.token_nos)
+      ? orders.filter((o) => args.token_nos.map(Number).includes(Number(o.token_no)))
+      : orders.filter((o) => Number(o.token_no) === Number(args?.token_no));
+    if (!targets.length) throw Error(args?.all ? 'All orders are already ready.' : `Order #${args?.token_no} not found.`);
+    for (const t of targets) {
+      state.updatedShop = context.onUpdateOrder(t.id, { status: 'ready' });
+    }
+    state.currentOrders = state.updatedShop.orders;
+    response = { ok: true, markedTokens: targets.map((t) => t.token_no), status: 'ready' };
+  } else if (name === 'update_order_item' && context.onUpdateOrder) {
+    const orders = state.currentOrders || context.orders || [];
+    const target = orders.find((o) => Number(o.token_no) === Number(args?.token_no));
+    if (!target) throw Error(`Order #${args?.token_no} not found.`);
+    const patch = {};
+    if (args?.label !== undefined) patch.label = String(args.label).trim();
+    if (args?.product_id) {
+      const qty = Number(args.quantity ?? 0);
+      if (qty <= 0) {
+        patch.lines = (target.lines || []).filter((l) => l.id !== args.product_id);
+      } else {
+        const exists = (target.lines || []).some((l) => l.id === args.product_id);
+        patch.lines = exists
+          ? target.lines.map((l) => (l.id === args.product_id ? { ...l, quantity: qty } : l))
+          : [...(target.lines || []), { id: args.product_id, quantity: qty, served: false }];
+      }
+    }
+    state.updatedShop = context.onUpdateOrder(target.id, patch);
+    state.currentOrders = state.updatedShop.orders;
+    response = { ok: true, token_no: target.token_no };
+  } else if (name === 'settle_order' && context.onSettleOrder) {
+    const orders = state.currentOrders || context.orders || [];
+    const target = orders.find((o) => Number(o.token_no) === Number(args?.token_no));
+    if (!target) throw Error(`Order #${args?.token_no} not found.`);
+    state.updatedShop = context.onSettleOrder(target.id, args?.payment_mode || 'cash');
+    state.currentOrders = state.updatedShop.orders;
+    response = { ok: true, token_no: target.token_no, payment_mode: args?.payment_mode || 'cash' };
+  } else if (name === 'cancel_order' && context.onUpdateOrder) {
+    const orders = state.currentOrders || context.orders || [];
+    const target = orders.find((o) => Number(o.token_no) === Number(args?.token_no));
+    if (!target) throw Error(`Order #${args?.token_no} not found.`);
+    state.updatedShop = context.onUpdateOrder(target.id, { status: 'cancelled' });
+    state.currentOrders = state.updatedShop.orders;
+    state.autoView = 'Orders';
+    response = { ok: true, token_no: target.token_no, status: 'cancelled' };
+  } else if (name === 'toggle_item_availability' && context.onToggleAvailability) {
+    state.updatedShop = context.onToggleAvailability(args?.id, Boolean(args?.available));
+    state.currentProducts = state.updatedShop.products;
+    response = { ok: true, id: args?.id, available: Boolean(args?.available) };
+  } else if (name === 'list_offers') {
+    state.autoView = 'Offers';
+    const offers = (context.offers || []).filter((o) => o.active);
+    response = {
+      offers: offers.map((o) => ({
+        id: o.id,
+        title: o.title,
+        type: o.offer_type,
+        description: o.description,
+        priceRupees: o.price ? o.price / 100 : 0,
+      })),
+    };
+  } else if (name === 'find_customer' && context.onFindCustomers) {
+    const matches = context.onFindCustomers(args?.query || '');
+    response = {
+      customers: matches.slice(0, 10).map((c) => ({
+        id: c.id,
+        tag_id: c.tag_id,
+        name: c.name,
+        phone: c.phone,
+        last4: c.phone ? c.phone.slice(-4) : '',
+        points: c.points,
+      })),
+    };
+  } else if (name === 'save_customer' && context.onSaveCustomer) {
+    const saved = context.onSaveCustomer(args || {});
+    response = {
+      ok: true,
+      customer: { id: saved.id, tag_id: saved.tag_id, name: saved.name, phone: saved.phone, last4: saved.phone ? saved.phone.slice(-4) : '' },
+    };
+  } else if (name === 'attach_customer_to_order' && context.onUpdateOrder && context.onFindCustomers) {
+    const orders = state.currentOrders || context.orders || [];
+    const target = orders.find((o) => Number(o.token_no) === Number(args?.token_no));
+    if (!target) throw Error(`Order #${args?.token_no} not found.`);
+    let custId = args?.customer_id || '';
+    if (!custId && args?.query) {
+      const found = context.onFindCustomers(args.query);
+      if (!found.length) throw Error(`Customer "${args.query}" not found.`);
+      custId = found[0].id;
+    }
+    if (!custId) throw Error('Specify customer name, mobile, or customer_id.');
+    state.updatedShop = context.onUpdateOrder(target.id, { customer_id: custId });
+    state.currentOrders = state.updatedShop.orders;
+    response = { ok: true, token_no: target.token_no, customer_id: custId };
   } else if (name === 'apply_discount') {
     const target = args?.target;
     const discountType = args?.discountType;
@@ -309,7 +472,7 @@ export async function interpret(input, products, today, context = {}) {
         },
         view: {
           type: 'STRING',
-          enum: ['Counter', 'Inventory', 'Sales', 'Reports'],
+          enum: ['Counter', 'Orders', 'Inventory', 'Offers', 'Sales', 'Customers', 'Reports'],
           description: 'Optional screen to navigate to after handling this turn.',
         },
         reply: { type: 'STRING' },
@@ -353,16 +516,30 @@ export async function interpret(input, products, today, context = {}) {
     saveNicknameTool,
     printReceiptTool,
     applyDiscountTool,
+    listRunningOrdersTool,
+    createOrderTool,
+    addToOrderTool,
+    markOrderItemServedTool,
+    markOrderReadyTool,
+    updateOrderItemTool,
+    settleOrderTool,
+    cancelOrderTool,
+    toggleAvailabilityTool,
+    listOffersTool,
+    findCustomerTool,
+    saveCustomerTool,
+    attachCustomerToOrderTool,
   ];
   const serverToolNames = serverTools.map((t) => t.name);
   const systemPrompt =
     matchingGuide +
     ' ' +
     checkoutGuide +
-    ' Interpret Hindi, regional speech and Hinglish shop orders. Transcribe faithfully. If candidateProducts already contains the matching items, do NOT call find_products—call counter_action immediately in 1 turn. The user may switch tasks mid-conversation (e.g., from Inventory to Counter/Sales billing, or from Counter to Reports). Always handle the requested task directly regardless of currentView, and set view (Counter, Inventory, Sales, Reports) when switching screens. bill returns the ENTIRE revised draft with catalog IDs and quantities in selling units (and sets view="Counter"). Catalog price is paise, stock for kg is grams. Retain unaffected lines. For ambiguous products, uncertain quantities (e.g. 10 kg vs 1 kg), unclear rates, missing fields or insufficient detail use answer to ask a short clarifying question. Never invent products or prices. Use save ONLY for an explicit request to save a sale. Use get_sales_summary, get_recent_bills, and get_low_stock to answer sales, report, and stock alerts. Use add_product, receive_stock, or update_product when the shopkeeper explicitly asks to add a product, receive stock, or change an item price/name/stock, then summarize with counter_action (action=answer). Reply briefly in the user language.';
+    ' Interpret Hindi, regional speech and Hinglish cafe orders. Transcribe faithfully. If candidateProducts already contains the matching items, do NOT call find_products—call counter_action immediately in 1 turn. Keep replies ultra-brief (<=5 words when confirming or opening a screen). Do NOT read out menu items, prices, or all orders when opening Menu/Order Book unless explicitly asked. When referring to a customer mobile number, mentioning the last 2 or 4 digits is enough. Use find_customer, save_customer, and attach_customer_to_order for customer management. Use mark_order_ready(all=true) when asked to mark all orders done, and mark_order_item_served(all=true) for all items in an order. Never claim an action is done before the tool returns ok=true.';
 
   const toolState = {
     currentProducts: products,
+    currentOrders: context.orders || null,
     updatedShop: null,
     uiCard: null,
     printReceipt: null,
@@ -508,6 +685,7 @@ export async function interpret(input, products, today, context = {}) {
     }
     return {
       ...action,
+      ...( !action.view && toolState.autoView ? { view: toolState.autoView } : {} ),
       transcript: words || action.transcript,
       latencyMs: Date.now() - startedAt,
       ...(toolState.uiCard ? { uiCard: toolState.uiCard } : {}),

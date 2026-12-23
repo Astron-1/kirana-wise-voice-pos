@@ -2,19 +2,36 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { record } from './record';
 import { conversation } from './conversation';
-import { api, getStoredKeys } from './lib/api';
+import { api } from './lib/api';
 import { available, money } from './lib/format';
+import { ShoppingBag, Package, Tag, ReceiptText, ClipboardList } from 'lucide-react';
 import { Header, type TabKey } from './components/Header';
+import { LoginScreen } from './components/LoginScreen';
 import { VoicePanel } from './components/VoicePanel';
+import { RunningOrdersStrip } from './components/RunningOrdersStrip';
+import { OrderBookView } from './components/OrderBookView';
 import { CatalogPanel } from './components/CatalogPanel';
 import { BillPanel } from './components/BillPanel';
 import { InventoryView, type ProductFormState } from './components/InventoryView';
+import { OffersView } from './components/OffersView';
+import { CustomersView } from './components/CustomersView';
 import { SalesView } from './components/SalesView';
 import { ReportsView } from './components/ReportsView';
-import type { DraftBill, GenerativeCard, Line, Product, ReportsData, SaleRecord, ShopState, ToolActivity } from './types';
+import type {
+  CustomerRecord,
+  DraftBill,
+  GenerativeCard,
+  Line,
+  OrderRecord,
+  Product,
+  ReportsData,
+  SaleRecord,
+  ShopState,
+  ToolActivity,
+} from './types';
 import './style.css';
 
-const blankForm: ProductFormState = { name: '', brand: '', custom_aliases: '', price: '', stock: '', unit: 'packet', photo: '' };
+const blankForm: ProductFormState = { name: '', brand: '', category: '', custom_aliases: '', price: '', stock: '', unit: 'plate', photo: '' };
 
 function newBill(): DraftBill {
   return { id: crypto.randomUUID(), lines: [] };
@@ -41,12 +58,18 @@ function pickNaturalVoice(lang: string): SpeechSynthesisVoice | null {
 }
 
 function App() {
-  const [shop, setShop] = useState<ShopState>({ products: [], today: 0 });
+  const [authState, setAuthState] = useState<'loading' | 'unauthenticated' | 'authenticated'>('loading');
+  const [authShop, setAuthShop] = useState<{ name: string; tagline?: string }>({ name: 'Momora' });
+  const [shop, setShop] = useState<ShopState>({ products: [], offers: [], orders: [], today: 0 });
+  const [customers, setCustomers] = useState<CustomerRecord[]>([]);
+  const [activeOrder, setActiveOrder] = useState<OrderRecord | null>(null);
+  const [orderLabel, setOrderLabel] = useState('');
+  const [selectedCustomer, setSelectedCustomer] = useState<CustomerRecord | null>(null);
   const [bill, setBill] = useState<DraftBill>(loadBill);
   const [undoStack, setUndoStack] = useState<Line[][]>([]);
   const [tab, setTab] = useState<TabKey>('Counter');
-  const [provider, setProvider] = useState(localStorage.provider || 'gemini');
-  const [geminiModel, setGeminiModel] = useState(localStorage.geminiModel || 'gemini-3.5-flash-lite');
+  const [provider, setProvider] = useState('gemini');
+  const [geminiModel, setGeminiModel] = useState('gemini-3.5-flash-lite');
 
   const billRef = useRef(bill);
   const shopRef = useRef(shop);
@@ -93,11 +116,11 @@ function App() {
   const [brand, setBrand] = useState('');
   const [page, setPage] = useState(0);
 
-  const brands = [...new Set(shop.products.map((p) => p.brand).filter(Boolean))].sort();
+  const brands = [...new Set(shop.products.map((p) => p.category || p.brand).filter(Boolean))].sort();
   const words = search.trim().toLowerCase().split(/\s+/);
   const matches = shop.products.filter((p) => {
-    const terms = [p.name, p.brand, ...(p.aliases || [])].join(' ').toLowerCase();
-    return (!brand || p.brand === brand) && words.every((word) => terms.includes(word));
+    const terms = [p.name, p.brand, p.category || '', ...(p.aliases || [])].join(' ').toLowerCase();
+    return (!brand || p.category === brand || p.brand === brand) && words.every((word) => terms.includes(word));
   });
   const pageSize = 12;
   const lastPage = Math.max(0, Math.ceil(matches.length / pageSize) - 1);
@@ -123,17 +146,41 @@ function App() {
   const [toolActivity, setToolActivity] = useState<ToolActivity[]>([]);
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
   const [generativeCard, setGenerativeCard] = useState<GenerativeCard | null>(null);
-  const [keysOpen, setKeysOpen] = useState(false);
-  const [keyBannerDismissed, setKeyBannerDismissed] = useState(false);
-  const [, setKeysTick] = useState(0);
+  const [adminOpen, setAdminOpen] = useState(false);
+  const [aiMinimized, setAiMinimized] = useState(false);
   const [printRequest, setPrintRequest] = useState<{ id?: string; seq: number } | null>(null);
   const [openReceiptSeq, setOpenReceiptSeq] = useState(0);
   const stop = useRef<null | (() => Promise<string>)>(null);
 
-  useEffect(() => {
+  function loadShop() {
     api<ShopState>('shop')
-      .then(setShop)
+      .then((data) => {
+        setShop(data);
+        if (data.activeProvider) setProvider(data.activeProvider);
+        if (data.geminiModel) setGeminiModel(data.geminiModel);
+      })
       .catch((e) => setNotice(e.message));
+    api<{ customers: CustomerRecord[] }>('customers')
+      .then((data) => setCustomers(data.customers || []))
+      .catch(() => {});
+  }
+
+  useEffect(() => {
+    api<{ authenticated: boolean; shop: { name: string; tagline?: string } }>('auth/status')
+      .then((res) => {
+        if (res.shop) setAuthShop(res.shop);
+        if (res.authenticated) {
+          setAuthState('authenticated');
+          loadShop();
+        } else {
+          setAuthState('unauthenticated');
+        }
+      })
+      .catch(() => setAuthState('unauthenticated'));
+
+    const onAuthRequired = () => setAuthState('unauthenticated');
+    window.addEventListener('momora:auth-required', onAuthRequired);
+    return () => window.removeEventListener('momora:auth-required', onAuthRequired);
   }, []);
 
   useEffect(() => {
@@ -225,13 +272,28 @@ function App() {
   }
 
   const saving = useRef(false);
-  async function save() {
+  async function save(paymentMode: 'cash' | 'upi' = 'cash') {
     if (saving.current) throw Error('Saving the current sale.');
     const current = billRef.current;
     if (!current.lines.length) throw Error('The bill is empty.');
     saving.current = true;
     try {
-      const next = await api<ShopState>('sales', current);
+      let next: ShopState;
+      if (activeOrder) {
+        await api(`orders/${activeOrder.id}`, {
+          label: orderLabel,
+          lines: current.lines,
+          discount: current.discount || 0,
+          customer_id: selectedCustomer?.id || '',
+        }, 'PUT');
+        next = await api<ShopState>(`orders/${activeOrder.id}/settle`, { payment_mode: paymentMode });
+      } else {
+        next = await api<ShopState>('sales', {
+          ...current,
+          customer_id: selectedCustomer?.id || '',
+          payment_mode: paymentMode,
+        });
+      }
       const billSub = current.lines.reduce(
         (sum, l) => sum + Math.round((l.unitPrice ?? product(l.id)?.price ?? 0) * l.quantity),
         0
@@ -239,15 +301,116 @@ function App() {
       const amount = Math.max(0, billSub - (current.discount || 0));
       shopRef.current = next;
       setShop(next);
-      sessionStorage.lastReceipt = current.id;
-      setLastReceipt(current.id);
+      sessionStorage.lastReceipt = activeOrder ? `ord-${activeOrder.id.slice(0, 12)}` : current.id;
+      setLastReceipt(sessionStorage.lastReceipt);
+      setActiveOrder(null);
+      setOrderLabel('');
+      setSelectedCustomer(null);
       setUndoStack([]);
       replaceBill(newBill(), false);
       remember('');
-      note('Sale saved · ' + money(amount), true);
+      note(`Sale saved (${paymentMode.toUpperCase()}) · ${money(amount)}`, true);
     } finally {
       saving.current = false;
     }
+  }
+
+  async function saveToOrderBook() {
+    const current = billRef.current;
+    if (!current.lines.length) throw Error('Add at least one item first.');
+    const payload = {
+      label: orderLabel.trim(),
+      lines: current.lines,
+      discount: current.discount || 0,
+      customer_id: selectedCustomer?.id || '',
+    };
+    const res = activeOrder
+      ? await api<{ orders: OrderRecord[] }>(`orders/${activeOrder.id}`, payload, 'PUT')
+      : await api<{ orders: OrderRecord[] }>('orders', payload);
+    setShop((prev) => ({ ...prev, orders: res.orders }));
+    const savedToken = activeOrder ? activeOrder.token_no : res.orders[res.orders.length - 1]?.token_no;
+    setActiveOrder(null);
+    setOrderLabel('');
+    setSelectedCustomer(null);
+    setUndoStack([]);
+    replaceBill(newBill(), false);
+    note(`Order #${savedToken || ''} saved to Order Book.`, true);
+  }
+
+  function selectRunningOrder(order: OrderRecord) {
+    manualEdit(() => {
+      setActiveOrder(order);
+      setOrderLabel(order.label || '');
+      const cust = customers.find((c) => c.id === order.customer_id) || null;
+      setSelectedCustomer(cust);
+      replaceBill({ id: order.id, lines: order.lines, discount: order.discount || 0 }, false);
+    });
+  }
+
+  async function markOrderReady(order: OrderRecord) {
+    const res = await api<{ orders: OrderRecord[] }>(`orders/${order.id}`, { status: 'ready' }, 'PUT');
+    setShop((prev) => ({ ...prev, orders: res.orders }));
+    note(`Order #${order.token_no} marked Ready.`, true);
+  }
+
+  async function toggleOrderItemServed(order: OrderRecord, lineIndex: number) {
+    const nextLines = order.lines.map((l, idx) => (idx === lineIndex ? { ...l, served: !l.served } : l));
+    const res = await api<{ orders: OrderRecord[] }>(`orders/${order.id}`, { lines: nextLines }, 'PUT');
+    setShop((prev) => ({ ...prev, orders: res.orders }));
+  }
+
+  async function changeOrderItemQty(order: OrderRecord, lineIndex: number, delta: number) {
+    const nextLines = order.lines
+      .map((l, idx) => (idx === lineIndex ? { ...l, quantity: Math.round((l.quantity + delta) * 1000) / 1000 } : l))
+      .filter((l) => l.quantity > 0);
+    if (!nextLines.length) {
+      const res = await api<{ orders: OrderRecord[] }>(`orders/${order.id}`, { status: 'cancelled' }, 'PUT');
+      setShop((prev) => ({ ...prev, orders: res.orders }));
+      note(`Order #${order.token_no} cancelled.`);
+      return;
+    }
+    const res = await api<{ orders: OrderRecord[] }>(`orders/${order.id}`, { lines: nextLines }, 'PUT');
+    setShop((prev) => ({ ...prev, orders: res.orders }));
+  }
+
+  async function quickAddOrderAddon(order: OrderRecord, productId: string) {
+    const idx = order.lines.findIndex((l) => l.id === productId && !l.served);
+    const nextLines =
+      idx >= 0
+        ? order.lines.map((l, i) => (i === idx ? { ...l, quantity: l.quantity + 1 } : l))
+        : [...order.lines, { id: productId, quantity: 1, served: false }];
+    const res = await api<{ orders: OrderRecord[] }>(`orders/${order.id}`, { lines: nextLines, status: 'preparing' }, 'PUT');
+    setShop((prev) => ({ ...prev, orders: res.orders }));
+  }
+
+  async function markAllOrdersReady() {
+    const preparing = (shopRef.current.orders || []).filter((o) => o.status !== 'ready');
+    for (const o of preparing) {
+      await api<{ orders: OrderRecord[] }>(`orders/${o.id}`, { status: 'ready' }, 'PUT');
+    }
+    const latest = await api<{ orders: OrderRecord[] }>('orders');
+    setShop((prev) => ({ ...prev, orders: latest.orders }));
+    note(`Marked ${preparing.length} orders ready.`, true);
+  }
+
+  async function toggleMenuAvailability(p: Product) {
+    const next = await api<ShopState>(`products/${p.id}/availability`, { available: p.available === false });
+    shopRef.current = next;
+    setShop(next);
+    note(`${p.name} marked ${p.available === false ? 'Available' : 'Sold Out'}.`);
+  }
+
+  async function settleRunningOrder(order: OrderRecord, paymentMode: 'cash' | 'upi') {
+    const next = await api<ShopState>(`orders/${order.id}/settle`, { payment_mode: paymentMode });
+    shopRef.current = next;
+    setShop(next);
+    if (activeOrder?.id === order.id) {
+      setActiveOrder(null);
+      setOrderLabel('');
+      setSelectedCustomer(null);
+      replaceBill(newBill(), false);
+    }
+    note(`Order #${order.token_no} settled (${paymentMode.toUpperCase()}).`, true);
   }
 
   async function checkout(action: string) {
@@ -490,6 +653,125 @@ function App() {
           setPrintRequest({ id, seq: Date.now() });
           switchTab('Sales', null);
         },
+        getOrders: () => shopRef.current.orders || [],
+        getOffers: () => shopRef.current.offers || [],
+        createOrderDirect: async (args) => {
+          const res = await api<{ orders: OrderRecord[] }>('orders', args);
+          setShop((prev) => ({ ...prev, orders: res.orders }));
+          const created = res.orders[res.orders.length - 1];
+          return `Created Order #${created?.token_no || ''} in Order Book.`;
+        },
+        addToOrderDirect: async (tokenNo, lines) => {
+          const target = (shopRef.current.orders || []).find((o) => o.token_no === Number(tokenNo));
+          if (!target) throw Error(`Order #${tokenNo} not found.`);
+          const merged = [...target.lines];
+          for (const inc of lines) {
+            const idx = merged.findIndex((l) => l.id === inc.id && !l.served);
+            if (idx >= 0) merged[idx] = { ...merged[idx], quantity: merged[idx].quantity + inc.quantity };
+            else merged.push({ id: inc.id, quantity: inc.quantity, served: false });
+          }
+          const res = await api<{ orders: OrderRecord[] }>(`orders/${target.id}`, { lines: merged, status: 'preparing' }, 'PUT');
+          setShop((prev) => ({ ...prev, orders: res.orders }));
+          return `Updated Order #${tokenNo}.`;
+        },
+        markOrderItemServedDirect: async (tokenNo, productId, served, all = false) => {
+          const target = (shopRef.current.orders || []).find((o) => o.token_no === Number(tokenNo));
+          if (!target) throw Error(`Order #${tokenNo} not found.`);
+          const nextLines = target.lines.map((l) => (all || l.id === productId ? { ...l, served } : l));
+          const res = await api<{ orders: OrderRecord[] }>(`orders/${target.id}`, { lines: nextLines }, 'PUT');
+          setShop((prev) => ({ ...prev, orders: res.orders }));
+          return all ? `Marked all items on Order #${tokenNo} served.` : `Marked item ${served ? 'served' : 'preparing'} on Order #${tokenNo}.`;
+        },
+        markOrderReadyDirect: async (args) => {
+          const orders = shopRef.current.orders || [];
+          const targets = args.all
+            ? orders.filter((o) => o.status !== 'ready')
+            : Array.isArray(args.token_nos)
+            ? orders.filter((o) => args.token_nos!.map(Number).includes(o.token_no))
+            : orders.filter((o) => o.token_no === Number(args.token_no));
+          if (!targets.length) throw Error(args.all ? 'All orders are already ready.' : `Order #${args.token_no} not found.`);
+          for (const t of targets) {
+            await api<{ orders: OrderRecord[] }>(`orders/${t.id}`, { status: 'ready' }, 'PUT');
+          }
+          const latest = await api<{ orders: OrderRecord[] }>('orders');
+          setShop((prev) => ({ ...prev, orders: latest.orders }));
+          return `Marked ${targets.length} order(s) ready for payment.`;
+        },
+        updateOrderItemDirect: async (args) => {
+          const target = (shopRef.current.orders || []).find((o) => o.token_no === Number(args.token_no));
+          if (!target) throw Error(`Order #${args.token_no} not found.`);
+          const patch: Record<string, unknown> = {};
+          if (args.label !== undefined) patch.label = String(args.label).trim();
+          if (args.product_id) {
+            const qty = Number(args.quantity ?? 0);
+            if (qty <= 0) {
+              patch.lines = target.lines.filter((l) => l.id !== args.product_id);
+            } else {
+              const exists = target.lines.some((l) => l.id === args.product_id);
+              patch.lines = exists
+                ? target.lines.map((l) => (l.id === args.product_id ? { ...l, quantity: qty } : l))
+                : [...target.lines, { id: args.product_id, quantity: qty, served: false }];
+            }
+          }
+          const res = await api<{ orders: OrderRecord[] }>(`orders/${target.id}`, patch, 'PUT');
+          setShop((prev) => ({ ...prev, orders: res.orders }));
+          return `Updated Order #${args.token_no}.`;
+        },
+        settleOrderDirect: async (tokenNo, paymentMode) => {
+          const target = (shopRef.current.orders || []).find((o) => o.token_no === Number(tokenNo));
+          if (!target) throw Error(`Order #${tokenNo} not found.`);
+          await settleRunningOrder(target, paymentMode);
+          return `Order #${tokenNo} settled via ${paymentMode.toUpperCase()}.`;
+        },
+        cancelOrderDirect: async (tokenNo) => {
+          const target = (shopRef.current.orders || []).find((o) => o.token_no === Number(tokenNo));
+          if (!target) throw Error(`Order #${tokenNo} not found.`);
+          const res = await api<{ orders: OrderRecord[] }>(`orders/${target.id}`, { status: 'cancelled' }, 'PUT');
+          setShop((prev) => ({ ...prev, orders: res.orders }));
+          return `Order #${tokenNo} cancelled.`;
+        },
+        toggleAvailabilityDirect: async (id, isAvailable) => {
+          const next = await api<ShopState>(`products/${id}/availability`, { available: isAvailable });
+          shopRef.current = next;
+          setShop(next);
+          return `Menu item marked ${isAvailable ? 'available' : 'sold out'}.`;
+        },
+        findCustomerDirect: async (query) => {
+          const res = await api<{ customers: CustomerRecord[] }>('customers?q=' + encodeURIComponent(query));
+          return res.customers.slice(0, 10).map((c) => ({
+            id: c.id,
+            tag_id: c.tag_id,
+            name: c.name,
+            phone: c.phone,
+            last4: c.phone ? c.phone.slice(-4) : '',
+            points: c.points,
+          }));
+        },
+        saveCustomerDirect: async (args) => {
+          const res = await api<{ customer: CustomerRecord }>('customers', args);
+          setCustomers((prev) => [res.customer, ...prev.filter((c) => c.id !== res.customer.id)]);
+          return {
+            id: res.customer.id,
+            tag_id: res.customer.tag_id,
+            name: res.customer.name,
+            phone: res.customer.phone,
+            last4: res.customer.phone ? res.customer.phone.slice(-4) : '',
+          };
+        },
+        attachCustomerToOrderDirect: async (args) => {
+          const target = (shopRef.current.orders || []).find((o) => o.token_no === Number(args.token_no));
+          if (!target) throw Error(`Order #${args.token_no} not found.`);
+          let custId = args.customer_id || '';
+          if (!custId && args.query) {
+            const res = await api<{ customers: CustomerRecord[] }>('customers?q=' + encodeURIComponent(args.query));
+            if (!res.customers.length) throw Error(`Customer "${args.query}" not found.`);
+            custId = res.customers[0].id;
+          }
+          if (!custId) throw Error('Specify customer name or mobile.');
+          const updated = await api<{ orders: OrderRecord[] }>(`orders/${target.id}`, { customer_id: custId }, 'PUT');
+          setShop((prev) => ({ ...prev, orders: updated.orders }));
+          return `Attached customer to Order #${args.token_no}.`;
+        },
         onApplyDiscount: (args) => {
           const current = billRef.current;
           const lines = [...current.lines];
@@ -569,6 +851,11 @@ function App() {
 
   function switchTab(nextTab: TabKey, cardOverride?: GenerativeCard | null) {
     setTab(nextTab);
+    if (nextTab !== 'Counter' && !cardOverride) {
+      setAiMinimized(true);
+    } else if (nextTab === 'Counter') {
+      setAiMinimized(false);
+    }
     const activeCard = cardOverride !== undefined ? cardOverride : generativeCardRef.current;
     if (!cardMatchesTab(activeCard, nextTab)) {
       generativeCardRef.current = null;
@@ -652,9 +939,36 @@ function App() {
     };
   });
 
+  async function handleLogout() {
+    await api('auth/logout', {}).catch(() => {});
+    setAuthState('unauthenticated');
+  }
+
+  if (authState === 'loading') {
+    return (
+      <div className="min-h-screen bg-[#f4f6f3] flex items-center justify-center text-sm text-stone-500">
+        Loading {authShop.name}…
+      </div>
+    );
+  }
+
+  if (authState === 'unauthenticated') {
+    return (
+      <LoginScreen
+        shopName={authShop.name}
+        tagline={authShop.tagline}
+        onSuccess={() => {
+          setAuthState('authenticated');
+          loadShop();
+        }}
+      />
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-[#f4f6f3] text-stone-900">
+    <div className="min-h-screen bg-[#fafaf9] text-zinc-950">
       <Header
+        shopName={shop.shop?.name || authShop.name}
         tab={tab}
         onTabChange={(t) => {
           switchTab(t);
@@ -665,226 +979,223 @@ function App() {
           if (!live) clearAssistantOutput();
         }}
         todayPaise={shop.today}
-        provider={provider}
-        geminiModel={geminiModel}
-        onProviderChange={(val, model) => {
-          setProvider(val);
-          localStorage.provider = val;
-          if (model) {
-            setGeminiModel(model);
-            localStorage.geminiModel = model;
-          }
-        }}
         sound={sound}
         onToggleSound={toggleSound}
-        locked={locked}
         liveActive={false}
-        keysOpen={keysOpen}
-        onKeysOpenChange={setKeysOpen}
-        onKeysUpdated={() => setKeysTick((n) => n + 1)}
+        adminOpen={adminOpen}
+        onAdminOpenChange={setAdminOpen}
+        onAdminUpdated={loadShop}
+        onLogout={handleLogout}
       />
 
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 space-y-6">
-        {shop.hasGeminiKey === false && !getStoredKeys().geminiKey && !keyBannerDismissed && (
-          <aside
-            aria-label="API Key Required for AI Voice"
-            className="w-full rounded-2xl border border-amber-300 bg-white p-3.5 shadow-sm print:hidden space-y-2 sm:fixed sm:bottom-5 sm:right-5 sm:z-40 sm:w-80 sm:max-w-[calc(100vw-2rem)] sm:p-4 sm:shadow-xl sm:space-y-2.5"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div className="text-sm font-semibold text-stone-900">🔑 Gemini API Key Not Loaded</div>
-              <button
-                type="button"
-                aria-label="Dismiss key notice"
-                onClick={() => setKeyBannerDismissed(true)}
-                className="rounded px-1.5 py-0.5 text-xs text-stone-400 hover:bg-stone-100 hover:text-stone-700 cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-            <p className="text-xs text-stone-600 leading-relaxed">
-              You can browse and test Counter, Inventory, Sales & Reports right away. To activate <strong>Full AI Live Mode</strong> and voice commands, enter your own Gemini API key (saved in your browser only).
-            </p>
-            <button
-              type="button"
-              onClick={() => setKeysOpen(true)}
-              className="w-full rounded-lg bg-emerald-900 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800 cursor-pointer"
-            >
-              Add Gemini API Key
-            </button>
-          </aside>
-        )}
+      <main className="mx-auto max-w-7xl px-3 py-4 pb-40 sm:px-6 sm:py-6 sm:pb-10 space-y-5">
 
-        <div className="flex flex-wrap items-end justify-between gap-2 border-b border-stone-200/80 pb-3">
+        <div className="flex flex-wrap items-end justify-between gap-2 border-b border-stone-200/80 pb-2.5">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-stone-900">
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-stone-900">
               {tab === 'Counter'
-                ? 'Sales Counter'
+                ? 'Home & Counter'
+                : tab === 'Orders'
+                ? 'Order Book'
                 : tab === 'Inventory'
-                ? 'Shop Inventory'
+                ? 'Cafe Menu'
+                : tab === 'Offers'
+                ? 'Combos & Offers'
+                : tab === 'Customers'
+                ? 'Customers'
                 : tab === 'Sales'
                 ? 'Saved Receipts & Bills'
                 : 'Business Reports & Analytics'}
             </h1>
             <p className="text-xs text-stone-500">
               {tab === 'Counter'
-                ? 'Speak or tap products to build a bill in real time.'
+                ? 'Glance at running orders, take voice orders, or do instant direct sales.'
+                : tab === 'Orders'
+                ? 'Tap items to mark served (price stays in total), add items, or settle payment.'
                 : tab === 'Inventory'
-                ? 'Manage products, prices, and incoming stock.'
+                ? 'Edit menu items, prices, categories, and availability.'
+                : tab === 'Offers'
+                ? 'Manage active combos, student deals, and discounts.'
+                : tab === 'Customers'
+                ? 'Optional regular customer tracking (ready for future loyalty points).'
                 : tab === 'Sales'
                 ? 'Review completed bills and itemized receipts.'
-                : '14-day revenue trends, top products, and low-stock alerts.'}
+                : '14-day revenue trends, top items, and low-stock alerts.'}
             </p>
           </div>
         </div>
 
-        {tab === 'Counter' ? (
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
-            <div className="lg:col-span-7 xl:col-span-8 space-y-6">
-              <VoicePanel
-                tab={tab}
-                showLiveButton={provider === 'gemini'}
-                live={live}
-                livePaused={livePaused}
-                listening={listening}
-                busy={busy}
-                locked={locked}
-                heard={heard}
-                notice={notice}
-                text={text}
-                onTextChange={setText}
-                onSendText={() => run(() => command())}
-                onQuickPrompt={(prompt) => run(() => command(undefined, prompt))}
-                onMicClick={mic}
-                onToggleLive={toggleConversation}
-                onToggleLivePause={toggleLivePause}
-                autoEndSilence={autoEndSilence}
-                onToggleAutoEnd={() => {
-                  const next = !autoEndSilence;
-                  setAutoEndSilence(next);
-                  localStorage.autoEndSilence = next ? 'on' : 'off';
-                }}
-                onClearOutput={clearAssistantOutput}
-                toolActivity={toolActivity}
-                latencyMs={latencyMs}
-                generativeCard={generativeCard}
-                onNavigate={setTab}
-              />
+        <VoicePanel
+          tab={tab}
+          showLiveButton={provider === 'gemini'}
+          live={live}
+          livePaused={livePaused}
+          listening={listening}
+          busy={busy}
+          locked={locked}
+          heard={heard}
+          notice={notice}
+          text={text}
+          onTextChange={setText}
+          onSendText={() => run(() => command())}
+          onQuickPrompt={(prompt) => run(() => command(undefined, prompt))}
+          onMicClick={mic}
+          onToggleLive={toggleConversation}
+          onToggleLivePause={toggleLivePause}
+          autoEndSilence={autoEndSilence}
+          onToggleAutoEnd={() => {
+            const next = !autoEndSilence;
+            setAutoEndSilence(next);
+            localStorage.autoEndSilence = next ? 'on' : 'off';
+          }}
+          onClearOutput={clearAssistantOutput}
+          toolActivity={toolActivity}
+          latencyMs={latencyMs}
+          generativeCard={generativeCard}
+          onNavigate={setTab}
+          minimized={aiMinimized}
+          onToggleMinimize={() => setAiMinimized((v) => !v)}
+        />
 
-              <CatalogPanel
-                products={shop.products}
-                visibleProducts={visibleProducts}
-                totalMatches={matches.length}
-                currentPage={currentPage}
-                lastPage={lastPage}
-                pageSize={pageSize}
-                search={search}
-                brand={brand}
-                brands={brands}
-                billLines={bill.lines}
-                locked={locked}
-                onSearchChange={(val) => {
-                  setSearch(val);
-                  setPage(0);
-                }}
-                onBrandChange={(val) => {
-                  setBrand(val);
-                  setPage(0);
-                }}
-                onPageChange={setPage}
-                onAddItem={(p) => run(async () => addItem(p))}
-                onGoToAddProduct={() => {
-                  setForm(blankForm);
-                  setSheetMode('add');
-                  setTab('Inventory');
-                }}
-              />
-            </div>
+        {tab === 'Counter' && (
+          <div className="space-y-4">
+            <RunningOrdersStrip
+              orders={shop.orders || []}
+              activeOrderId={activeOrder?.id || null}
+              getProduct={product}
+              locked={locked}
+              onSelectOrder={selectRunningOrder}
+              onMarkReady={(o) => run(() => markOrderReady(o))}
+              onSettleOrder={(o, mode) => run(() => settleRunningOrder(o, mode))}
+              onViewOrderBook={() => switchTab('Orders')}
+            />
 
-            <div className="lg:col-span-5 xl:col-span-4 lg:sticky lg:top-20">
-              <BillPanel
-                bill={bill}
-                canUndo={undoStack.length > 0}
-                onUndo={() => manualEdit(handleUndo)}
-                getProduct={product}
-                editing={editing}
-                onStartEdit={(line) => manualEdit(() => setEditing({ id: line.id, quantity: String(line.quantity) }))}
-                onEditChange={(q) => editing && setEditing({ ...editing, quantity: q })}
-                onApplyEdit={(line) => {
-                  if (!editing) return;
-                  const p = product(line.id);
-                  const quantity = Number(editing.quantity);
-                  if (!p || quantity <= 0 || quantity > available(p)) {
-                    note('Check available stock for ' + (p?.name || 'item'));
-                    return;
-                  }
-                  replaceBill({
-                    ...bill,
-                    lines: bill.lines.map((l) => (l.id === line.id ? { ...l, quantity } : l)),
-                  });
-                }}
-                onCancelEdit={() => setEditing(null)}
-                onRemoveLine={(id) =>
-                  manualEdit(() =>
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 items-start">
+              <div className="order-2 lg:order-1 lg:col-span-7 xl:col-span-8">
+                <CatalogPanel
+                  products={shop.products}
+                  visibleProducts={visibleProducts}
+                  totalMatches={matches.length}
+                  currentPage={currentPage}
+                  lastPage={lastPage}
+                  pageSize={pageSize}
+                  search={search}
+                  brand={brand}
+                  brands={brands}
+                  billLines={bill.lines}
+                  locked={locked}
+                  onSearchChange={(val) => {
+                    setSearch(val);
+                    setPage(0);
+                  }}
+                  onBrandChange={(val) => {
+                    setBrand(val);
+                    setPage(0);
+                  }}
+                  onPageChange={setPage}
+                  onAddItem={(p) => run(async () => addItem(p))}
+                  onGoToAddProduct={() => {
+                    setForm(blankForm);
+                    setSheetMode('add');
+                    setTab('Inventory');
+                  }}
+                />
+              </div>
+
+              <div className="order-1 lg:order-2 lg:col-span-5 xl:col-span-4 lg:sticky lg:top-20">
+                <BillPanel
+                  bill={bill}
+                  activeOrder={activeOrder}
+                  orderLabel={orderLabel}
+                  onOrderLabelChange={setOrderLabel}
+                  selectedCustomer={selectedCustomer}
+                  customers={customers}
+                  onSelectCustomer={setSelectedCustomer}
+                  onQuickCreateCustomer={async (name, phone) => {
+                    const res = await api<{ customer: CustomerRecord }>('customers', { name, phone });
+                    setCustomers((prev) => [res.customer, ...prev]);
+                    setSelectedCustomer(res.customer);
+                  }}
+                  canUndo={undoStack.length > 0}
+                  onUndo={() => manualEdit(handleUndo)}
+                  getProduct={product}
+                  editing={editing}
+                  onStartEdit={(line) => manualEdit(() => setEditing({ id: line.id, quantity: String(line.quantity) }))}
+                  onEditChange={(q) => editing && setEditing({ ...editing, quantity: q })}
+                  onApplyEdit={(line) => {
+                    if (!editing) return;
+                    const p = product(line.id);
+                    const quantity = Number(editing.quantity);
+                    if (!p || quantity <= 0 || quantity > available(p)) {
+                      note('Check available stock for ' + (p?.name || 'item'));
+                      return;
+                    }
                     replaceBill({
                       ...bill,
-                      lines: bill.lines.filter((l) => l.id !== id),
+                      lines: bill.lines.map((l) => (l.id === line.id ? { ...l, quantity } : l)),
+                    });
+                  }}
+                  onCancelEdit={() => setEditing(null)}
+                  onRemoveLine={(id) =>
+                    manualEdit(() =>
+                      replaceBill({
+                        ...bill,
+                        lines: bill.lines.filter((l) => l.id !== id),
+                      })
+                    )
+                  }
+                  onClearDiscount={() => manualEdit(() => replaceBill({ ...bill, discount: 0 }))}
+                  decision={decision}
+                  onSaveDirect={(mode) => run(() => save(mode))}
+                  onSaveToOrderBook={() => run(saveToOrderBook)}
+                  onCancelOrderEdit={() => {
+                    setActiveOrder(null);
+                    setOrderLabel('');
+                    setSelectedCustomer(null);
+                    replaceBill(newBill(), false);
+                  }}
+                  onDiscard={() =>
+                    run(async () => {
+                      await checkout('discard');
                     })
-                  )
-                }
-                onClearDiscount={() => manualEdit(() => replaceBill({ ...bill, discount: 0 }))}
-                decision={decision}
-                onSave={() => run(save)}
-                onDiscard={() =>
-                  run(async () => {
-                    await checkout('discard');
-                  })
-                }
-                onKeepEditing={() => {
-                  confirmMode('');
-                  remember('');
-                  note('Continue editing.');
-                }}
-                locked={locked}
-                editLocked={editLocked}
-                liveActive={Boolean(live)}
-                total={total}
-                lastReceipt={lastReceipt}
-                onViewLastReceipt={() => {
-                  setOpenReceiptSeq((n) => n + 1);
-                  switchTab('Sales');
-                }}
-              />
+                  }
+                  onKeepEditing={() => {
+                    confirmMode('');
+                    remember('');
+                    note('Continue editing.');
+                  }}
+                  locked={locked}
+                  editLocked={editLocked}
+                  liveActive={Boolean(live)}
+                  total={total}
+                  lastReceipt={lastReceipt}
+                  onViewLastReceipt={() => {
+                    setOpenReceiptSeq((n) => n + 1);
+                    switchTab('Sales');
+                  }}
+                />
+              </div>
             </div>
           </div>
-        ) : (
-          <VoicePanel
-            tab={tab}
-            showLiveButton={provider === 'gemini'}
-            live={live}
-            livePaused={livePaused}
-            listening={listening}
-            busy={busy}
+        )}
+
+        {tab === 'Orders' && (
+          <OrderBookView
+            orders={shop.orders || []}
+            products={shop.products}
+            activeOrderId={activeOrder?.id || null}
+            getProduct={product}
             locked={locked}
-            heard={heard}
-            notice={notice}
-            text={text}
-            onTextChange={setText}
-            onSendText={() => run(() => command())}
-            onQuickPrompt={(prompt) => run(() => command(undefined, prompt))}
-            onMicClick={mic}
-            onToggleLive={toggleConversation}
-            onToggleLivePause={toggleLivePause}
-            autoEndSilence={autoEndSilence}
-            onToggleAutoEnd={() => {
-              const next = !autoEndSilence;
-              setAutoEndSilence(next);
-              localStorage.autoEndSilence = next ? 'on' : 'off';
+            onSelectOrder={(o) => {
+              selectRunningOrder(o);
+              switchTab('Counter');
             }}
-            onClearOutput={clearAssistantOutput}
-            toolActivity={toolActivity}
-            latencyMs={latencyMs}
-            generativeCard={generativeCard}
-            onNavigate={setTab}
+            onToggleItemServed={(o, idx) => run(() => toggleOrderItemServed(o, idx))}
+            onChangeItemQty={(o, idx, delta) => run(() => changeOrderItemQty(o, idx, delta))}
+            onQuickAddAddon={(o, pid) => run(() => quickAddOrderAddon(o, pid))}
+            onMarkReady={(o) => run(() => markOrderReady(o))}
+            onMarkAllReady={() => run(markAllOrdersReady)}
+            onSettleOrder={(o, mode) => run(() => settleRunningOrder(o, mode))}
           />
         )}
 
@@ -921,6 +1232,7 @@ function App() {
                 id: p.id,
                 name: p.name,
                 brand: p.brand,
+                category: p.category || '',
                 custom_aliases: p.custom_aliases || '',
                 unit: p.unit,
                 price: String(p.price / 100),
@@ -933,6 +1245,7 @@ function App() {
               setReceipt({ id: p?.id || '', quantity: '' });
               setSheetMode('receive');
             }}
+            onToggleAvailability={(p) => run(() => toggleMenuAvailability(p))}
             onCloseSheet={() => setSheetMode('closed')}
             onFormChange={setForm}
             onSubmitProduct={() =>
@@ -963,6 +1276,17 @@ function App() {
           />
         )}
 
+        {tab === 'Offers' && (
+          <OffersView
+            offers={shop.offers || []}
+            onOffersUpdated={(offers) => setShop((prev) => ({ ...prev, offers }))}
+          />
+        )}
+
+        {tab === 'Customers' && (
+          <CustomersView customers={customers} onCustomersUpdated={loadShop} />
+        )}
+
         {tab === 'Sales' && (
           <SalesView
             products={shop.products}
@@ -979,13 +1303,49 @@ function App() {
         {tab === 'Counter' && bill.lines.length > 0 && (
           <a
             href="#current-bill"
-            className="fixed bottom-4 left-4 right-4 z-20 flex items-center justify-between rounded-xl bg-emerald-900 px-4 py-3 text-sm font-semibold text-white shadow-lg lg:hidden print:hidden"
+            className="fixed bottom-[4.35rem] left-3 z-20 inline-flex items-center gap-2 rounded-full bg-zinc-950 px-3.5 py-2.5 text-xs font-semibold text-yellow-400 shadow-lg lg:hidden print:hidden"
           >
-            <span>Review bill ({bill.lines.length} items)</span>
+            <span>{activeOrder ? `#${activeOrder.token_no}` : `${bill.lines.length} items`}</span>
+            <span>·</span>
             <span>{money(total)}</span>
           </a>
         )}
       </main>
+
+      {/* Mobile Bottom Navigation */}
+      <nav
+        aria-label="Mobile navigation"
+        className="fixed bottom-0 left-0 right-0 z-30 grid grid-cols-5 border-t border-stone-200 bg-white/95 backdrop-blur sm:hidden print:hidden"
+      >
+        {[
+          { key: 'Counter' as TabKey, label: 'Home', icon: ShoppingBag },
+          { key: 'Orders' as TabKey, label: 'Orders', icon: ClipboardList },
+          { key: 'Inventory' as TabKey, label: 'Menu', icon: Package },
+          { key: 'Offers' as TabKey, label: 'Offers', icon: Tag },
+          { key: 'Sales' as TabKey, label: 'Sales', icon: ReceiptText },
+        ].map(({ key, label, icon: Icon }) => {
+          const active = tab === key;
+          return (
+            <button
+              key={key}
+              type="button"
+              onClick={() => {
+                switchTab(key);
+                setSearch('');
+                setBrand('');
+                setPage(0);
+                setSheetMode('closed');
+              }}
+              className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-medium cursor-pointer ${
+                active ? 'text-zinc-950 font-bold border-t-2 border-yellow-400 bg-yellow-50/60' : 'text-stone-500'
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+              <span>{label}</span>
+            </button>
+          );
+        })}
+      </nav>
     </div>
   );
 }

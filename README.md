@@ -1,10 +1,16 @@
-# Kirana Wise — Voice-First Inventory, Billing & Reports
+# Momora — Voice-First Cafe POS, Order Book & Inventory
 
-**Live App:** [https://kiranawise.arpits.online](https://kiranawise.arpits.online)
+A mobile-first, Hindi/Hinglish/English voice-first POS, running order book, menu & offers manager, and analytics assistant built for **Momora** (and designed with a multi-shop core for future shops).
 
-A Hindi, Hinglish, and English voice-first point-of-sale (POS), inventory, and analytics assistant built for small kirana shops and family-run businesses in India.
+> **Earlier Hackathon Version (v1):** Archived at [`archives/kirana-wise-hackathon-v1.zip`](archives/kirana-wise-hackathon-v1.zip) (original *Kirana Wise* hackathon build).
 
-> **Runs out of the box with zero API keys required** — starts with 91 pre-seeded products and 17 historical bills across 14 days. For AI voice & command features, either set `GEMINI_API_KEY` in `.env` or click **🔑 API Key** in the top-right header to **Bring Your Own Key** in your browser.
+## Changelog / Transition Log
+
+- **v1.0 (Hackathon — Kirana Wise):** Voice-first kirana counter, inventory, receipts, 14-day reports, BYOK frontend keys, and Wispr Flow dictation. Archived in `archives/kirana-wise-hackathon-v1.zip`.
+- **v2.0 (Milestone 1 — Momora Cafe Core, Multi-Shop Schema, Auth & Server-Side Admin):**
+  - Multi-shop SQLite schema (`shops`, `products`, `offers`, `orders`, `sales`, `customers`, `app_config`) defaulting to **Momora** (`momora.fun` menu, categories, variants, and combos).
+  - Persistent PIN login (single-owner/1–2 person shop) with `HttpOnly` signed session cookie.
+  - Hidden backend **Admin** panel for server-side API keys, live/command model selection (Gemini, Sarvam, Groq, or future self-hosted SLM), and PIN management—removing key/model clutter from the main shop UI.
 
 ---
 

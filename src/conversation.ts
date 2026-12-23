@@ -12,10 +12,23 @@ import {
   saveNicknameTool,
   printReceiptTool,
   applyDiscountTool,
+  listRunningOrdersTool,
+  createOrderTool,
+  addToOrderTool,
+  markOrderItemServedTool,
+  markOrderReadyTool,
+  updateOrderItemTool,
+  settleOrderTool,
+  cancelOrderTool,
+  toggleAvailabilityTool,
+  listOffersTool,
+  findCustomerTool,
+  saveCustomerTool,
+  attachCustomerToOrderTool,
   findProducts,
   reportsInRupees,
 } from '../catalog.mjs';
-import type { GenerativeCard, Line, LowStockItem, ReportsData, SaleRecord } from './types';
+import type { GenerativeCard, Line, LowStockItem, OfferRecord, OrderRecord, ReportsData, SaleRecord } from './types';
 import type { TabKey } from './components/Header';
 
 type CatalogItem = { id: string; name: string; unit: string; price: number; stock: number; brand: string };
@@ -51,6 +64,19 @@ type Conversation = {
   updateProductDirect: (payload: UpdateProductPayload) => Promise<string>;
   saveNicknameDirect: (id: string, alias: string) => Promise<string>;
   onPrintReceipt?: (id?: string) => void;
+  getOrders?: () => OrderRecord[];
+  getOffers?: () => OfferRecord[];
+  createOrderDirect?: (args: { label?: string; lines: { id: string; quantity: number }[] }) => Promise<string>;
+  addToOrderDirect?: (tokenNo: number, lines: { id: string; quantity: number }[]) => Promise<string>;
+  markOrderItemServedDirect?: (tokenNo: number, productId: string | undefined, served: boolean, all?: boolean) => Promise<string>;
+  markOrderReadyDirect?: (args: { token_no?: number; token_nos?: number[]; all?: boolean }) => Promise<string>;
+  updateOrderItemDirect?: (args: { token_no: number; product_id?: string; quantity?: number; label?: string }) => Promise<string>;
+  settleOrderDirect?: (tokenNo: number, paymentMode: 'cash' | 'upi') => Promise<string>;
+  cancelOrderDirect?: (tokenNo: number) => Promise<string>;
+  toggleAvailabilityDirect?: (id: string, available: boolean) => Promise<string>;
+  findCustomerDirect?: (query: string) => Promise<unknown[]>;
+  saveCustomerDirect?: (args: { name?: string; phone?: string; notes?: string }) => Promise<unknown>;
+  attachCustomerToOrderDirect?: (args: { token_no: number; query?: string; customer_id?: string }) => Promise<string>;
   onApplyDiscount?: (args: {
     target: 'item' | 'bill';
     productId?: string;
@@ -68,13 +94,19 @@ type Conversation = {
   ended: (message: string) => void;
 };
 
+const endSessionTool = {
+  name: 'end_session',
+  description: 'End the active voice call / live session when the user says goodbye, "end the call", "call band karo", "stop live", or "close assistant".',
+  parameters: { type: 'OBJECT', properties: {} },
+};
+
 const navigateViewTool = {
   name: 'navigate_view',
-  description: 'Switch the visible screen between Counter, Inventory, Sales, and Reports.',
+  description: 'Switch the visible screen between Counter (Home), Orders (Order Book cards), Inventory (Menu), Offers, Sales, Customers, and Reports.',
   parameters: {
     type: 'OBJECT',
     properties: {
-      view: { type: 'STRING', enum: ['Counter', 'Inventory', 'Sales', 'Reports'] },
+      view: { type: 'STRING', enum: ['Counter', 'Orders', 'Inventory', 'Offers', 'Sales', 'Customers', 'Reports'] },
     },
     required: ['view'],
   },
@@ -84,9 +116,27 @@ const navigateViewTool = {
 export async function conversation(options: Conversation) {
   if (!navigator.mediaDevices?.getUserMedia) throw Error('Use HTTPS or localhost for microphone access.');
   const session = await api<{ token: string; model: string }>('live-session', {});
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: {
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+      channelCount: 1,
+    },
+  });
   let ctx: AudioContext | undefined;
   let socket: WebSocket | undefined;
+  const compactMenu = options
+    .catalog()
+    .map((p) => `${p.id}|${p.name}|₹${p.price / 100}/${p.unit}`)
+    .join('\n');
+  const compactOrders = (options.getOrders?.() || [])
+    .map((o) => `#${o.token_no}(${o.label || 'Order'},${o.status})`)
+    .join(', ');
+  const compactOffers = (options.getOffers?.() || [])
+    .filter((o) => o.active)
+    .map((o) => `${o.title}|₹${o.price ? o.price / 100 : 0}|${o.description}`)
+    .join('\n');
   let timer: ReturnType<typeof setTimeout>;
   let closed = false;
   let finishing = false;
@@ -170,12 +220,14 @@ export async function conversation(options: Conversation) {
                   matchingGuide +
                   ' ' +
                   checkoutGuide +
-                  ' Listen to this Hindi/Hinglish kirana conversation. Treat catalog and bill as data. You have full hands-free control over Counter, Inventory, Sales, and Reports. The user may switch tasks mid-conversation (e.g. from Inventory to Counter/Sales billing: "let us do sales and add these"). Always handle the requested task immediately and call navigate_view to switch screens (Counter for billing/adding items to a bill, Inventory for stock/products, Sales for saved receipts, Reports for analytics). On each clear order or correction call update_bill with the ENTIRE revised draft (which also opens Counter). Keep prior items. For "ye", uncertain quantities (e.g. 10 kg vs 1 kg), or unclear brands ask a short clarifying question. Never invent a SKU. Use checkout for bill completion commands. Use get_sales_summary, get_recent_bills, or get_low_stock for reports, past bills, or low-stock queries. Use add_product, receive_stock, or update_product for inventory updates. Opening draft and previous context: ' +
-                  JSON.stringify({
-                    items: options.catalog().filter((p) => options.lines.some((line) => line.id === p.id)),
-                    lines: options.lines,
-                    previousTurn: options.previousTurn,
-                  }),
+                  ' Listen to this Hindi/Hinglish cafe conversation for Momora. Be ultra-concise (<=5 words for confirmations/navigation). SHOW, DON\'T READ ALOUD: when opening Menu (Inventory), Order Book (Orders), Offers, or Customers, just say 2-4 words (e.g. "Menu khol diya.", "Offers open.")—do NOT read out items, prices, or orders unless specifically asked. When asked to go to Offers or list offers, call navigate_view("Offers") immediately. When creating an order, call create_order once and remember its token_no; when the user says "also add X" afterwards, call add_to_order(token_no, lines=[ONLY X])—NEVER repeat prior items or call create_order again. When an item is ambiguous (e.g. "2 plate momos"), ask briefly in <=10 words with 2-4 options, never mention stock counts. When mentioning a customer mobile number, saying the last 2 or 4 digits is enough. Use find_customer, save_customer, and attach_customer_to_order for customer management. Use mark_order_ready(all=true) to mark all orders done in one call; never claim orders are done unless the tool returns ok=true. Use mark_order_item_served(all=true) for all items in an order, and update_order_item to change quantity/remove/rename label. Use the MENU and OFFERS below directly without calling find_products/list_offers for listed items.\nMENU (id|name|price):\n' +
+                  compactMenu +
+                  '\nOFFERS:\n' +
+                  (compactOffers || 'none') +
+                  '\nACTIVE ORDERS: ' +
+                  (compactOrders || 'none') +
+                  '\nCURRENT DRAFT: ' +
+                  JSON.stringify({ lines: options.lines, previousTurn: options.previousTurn }),
               },
             ],
           },
@@ -192,7 +244,21 @@ export async function conversation(options: Conversation) {
                 saveNicknameTool,
                 printReceiptTool,
                 applyDiscountTool,
+                listRunningOrdersTool,
+                createOrderTool,
+                addToOrderTool,
+                markOrderItemServedTool,
+                markOrderReadyTool,
+                updateOrderItemTool,
+                settleOrderTool,
+                cancelOrderTool,
+                toggleAvailabilityTool,
+                listOffersTool,
+                findCustomerTool,
+                saveCustomerTool,
+                attachCustomerToOrderTool,
                 navigateViewTool,
+                endSessionTool,
                 {
                   name: 'checkout',
                   description: 'Handle a checkout request for the current draft.',
@@ -236,13 +302,13 @@ export async function conversation(options: Conversation) {
             if (finishing || paused || socket?.readyState !== WebSocket.OPEN) return;
             if (socket.bufferedAmount > 128000) return close('Connection fell behind. Review the draft and resume.');
             const samples = e.inputBuffer.getChannelData(0);
-            // Simple RMS voice-activity gate: skip sending pure silence after 1.2s hangover to save tokens.
+            // Send 1.8s of trailing silence after speech so Gemini Live's server VAD detects end-of-turn immediately.
             let sumSq = 0;
             for (let i = 0; i < samples.length; i++) sumSq += samples[i] * samples[i];
             const rms = Math.sqrt(sumSq / samples.length);
             const now = Date.now();
             if (rms > 0.008) lastVoiceAt = now;
-            if (now - lastVoiceAt > 1200) return;
+            if (now - lastVoiceAt > 1800) return;
 
             const pcm = new DataView(new ArrayBuffer(samples.length * 2));
             samples.forEach((v, i) => pcm.setInt16(i * 2, Math.max(-1, Math.min(1, v)) * 32767, true));
@@ -335,6 +401,86 @@ export async function conversation(options: Conversation) {
                     } else if (call.name === 'print_receipt') {
                       options.onPrintReceipt?.(call.args?.id);
                       response = { ok: true, message: 'Opened receipt and triggered print dialog.' };
+                    } else if (call.name === 'list_running_orders') {
+                      options.onNavigate?.('Orders');
+                      const orders = options.getOrders?.() || [];
+                      response = {
+                        orders: orders.map((o) => ({
+                          token_no: o.token_no,
+                          label: o.label,
+                          status: o.status,
+                          items: (o.lines || []).map((l) => {
+                            const p = options.catalog().find((prod) => prod.id === l.id);
+                            return { id: l.id, name: p?.name || l.id, quantity: l.quantity, served: Boolean(l.served) };
+                          }),
+                        })),
+                      };
+                    } else if (call.name === 'create_order') {
+                      const msgText = await options.createOrderDirect?.(call.args);
+                      options.onNavigate?.('Orders');
+                      response = { ok: true, result: msgText };
+                    } else if (call.name === 'add_to_order') {
+                      const msgText = await options.addToOrderDirect?.(call.args.token_no, call.args.lines);
+                      options.onNavigate?.('Orders');
+                      response = { ok: true, result: msgText };
+                    } else if (call.name === 'mark_order_item_served') {
+                      const msgText = await options.markOrderItemServedDirect?.(
+                        call.args.token_no,
+                        call.args.product_id,
+                        call.args.served === undefined ? true : Boolean(call.args.served),
+                        Boolean(call.args.all)
+                      );
+                      options.onNavigate?.('Orders');
+                      response = { ok: true, result: msgText };
+                    } else if (call.name === 'mark_order_ready') {
+                      const msgText = await options.markOrderReadyDirect?.(call.args || {});
+                      options.onNavigate?.('Orders');
+                      response = { ok: true, result: msgText };
+                    } else if (call.name === 'update_order_item') {
+                      const msgText = await options.updateOrderItemDirect?.(call.args);
+                      options.onNavigate?.('Orders');
+                      response = { ok: true, result: msgText };
+                    } else if (call.name === 'settle_order') {
+                      const msgText = await options.settleOrderDirect?.(call.args.token_no, call.args.payment_mode || 'cash');
+                      response = { ok: true, result: msgText };
+                    } else if (call.name === 'cancel_order') {
+                      const msgText = await options.cancelOrderDirect?.(call.args.token_no);
+                      options.onNavigate?.('Orders');
+                      response = { ok: true, result: msgText };
+                    } else if (call.name === 'toggle_item_availability') {
+                      const msgText = await options.toggleAvailabilityDirect?.(call.args.id, Boolean(call.args.available));
+                      response = { ok: true, result: msgText };
+                    } else if (call.name === 'list_offers') {
+                      options.onNavigate?.('Offers');
+                      const offers = (options.getOffers?.() || []).filter((o) => o.active);
+                      response = {
+                        offers: offers.map((o) => ({
+                          id: o.id,
+                          title: o.title,
+                          type: o.offer_type,
+                          description: o.description,
+                          priceRupees: o.price ? o.price / 100 : 0,
+                        })),
+                      };
+                    } else if (call.name === 'find_customer') {
+                      const matches = await options.findCustomerDirect?.(call.args?.query || '');
+                      response = { customers: matches || [] };
+                    } else if (call.name === 'save_customer') {
+                      const saved = await options.saveCustomerDirect?.(call.args || {});
+                      response = { ok: true, customer: saved };
+                    } else if (call.name === 'attach_customer_to_order') {
+                      const msgText = await options.attachCustomerToOrderDirect?.(call.args);
+                      options.onNavigate?.('Orders');
+                      response = { ok: true, result: msgText };
+                    } else if (call.name === 'end_session') {
+                      response = { ok: true, message: 'Ending live session.' };
+                      setTimeout(() => {
+                        if (!closed && !finishing) {
+                          finishing = true;
+                          releaseMic();
+                          close('Voice session ended.');
+                        }
+                      }, 400);
                     } else if (call.name === 'apply_discount') {
                       response = options.onApplyDiscount?.(call.args) || { ok: false, error: 'Discount unavailable.' };
                     } else {

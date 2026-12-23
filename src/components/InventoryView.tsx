@@ -1,5 +1,5 @@
 import React from 'react';
-import { PackagePlus, ArrowDownToLine, Pencil, Search, ChevronLeft, ChevronRight } from 'lucide-react';
+import { PackagePlus, Pencil, Search, ChevronLeft, ChevronRight, Power } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -13,6 +13,7 @@ export type ProductFormState = {
   id?: string;
   name: string;
   brand: string;
+  category?: string;
   custom_aliases?: string;
   unit: Unit | string;
   price: string;
@@ -40,6 +41,7 @@ type InventoryViewProps = {
   onOpenAdd: () => void;
   onOpenEdit: (p: Product) => void;
   onOpenReceive: (p?: Product) => void;
+  onToggleAvailability?: (p: Product) => void;
   onCloseSheet: () => void;
   onFormChange: (next: ProductFormState) => void;
   onSubmitProduct: () => void;
@@ -68,7 +70,7 @@ export function InventoryView({
   onPageChange,
   onOpenAdd,
   onOpenEdit,
-  onOpenReceive,
+  onToggleAvailability,
   onCloseSheet,
   onFormChange,
   onSubmitProduct,
@@ -87,19 +89,15 @@ export function InventoryView({
         <CardHeader className="pb-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <CardTitle>Shop Inventory</CardTitle>
+              <CardTitle>Cafe Menu</CardTitle>
               <p className="text-xs text-stone-500">
-                {totalMatches ? `Showing ${start}–${end} of ${totalMatches} products` : '0 products'}
+                {totalMatches ? `Showing ${start}–${end} of ${totalMatches} menu items` : '0 menu items'}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Button variant="outline" size="sm" disabled={locked || !products.length} onClick={() => onOpenReceive()}>
-                <ArrowDownToLine className="h-4 w-4" />
-                Receive stock
-              </Button>
               <Button size="sm" disabled={locked} onClick={onOpenAdd}>
                 <PackagePlus className="h-4 w-4" />
-                Add product
+                Add menu item
               </Button>
             </div>
           </div>
@@ -111,16 +109,16 @@ export function InventoryView({
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
               <Input
                 type="search"
-                aria-label="Find a product"
+                aria-label="Find a menu item"
                 value={search}
                 onChange={(e) => onSearchChange(e.target.value)}
-                placeholder="Search namak, Tata, 500 ml…"
+                placeholder="Search momos, coffee, fries…"
                 className="pl-9"
               />
             </div>
             <div className="sm:col-span-5">
-              <Select aria-label="Company" value={brand} onChange={(e) => onBrandChange(e.target.value)}>
-                <option value="">All companies</option>
+              <Select aria-label="Category" value={brand} onChange={(e) => onBrandChange(e.target.value)}>
+                <option value="">All categories</option>
                 {brands.map((b) => (
                   <option key={b} value={b}>
                     {b}
@@ -131,84 +129,141 @@ export function InventoryView({
           </div>
 
           {visibleProducts.length > 0 ? (
-            <div className="overflow-x-auto rounded-xl border border-stone-200">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-stone-50 text-xs font-semibold uppercase tracking-wider text-stone-500 border-b border-stone-200">
-                  <tr>
-                    <th className="px-4 py-3">Product</th>
-                    <th className="px-4 py-3 hidden sm:table-cell">Company</th>
-                    <th className="px-4 py-3">Price</th>
-                    <th className="px-4 py-3">Stock</th>
-                    <th className="px-4 py-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-stone-100 bg-white">
-                  {visibleProducts.map((p) => {
-                    const qty = available(p);
-                    const lowStock = qty <= 2;
-                    return (
-                      <tr key={p.id} className="hover:bg-stone-50/80 transition-colors">
-                        <td className="px-4 py-2.5">
-                          <div className="flex items-center gap-3">
-                            {p.photo ? (
-                              <img
-                                src={p.photo}
-                                alt=""
-                                className="h-9 w-9 shrink-0 rounded-lg object-cover border border-stone-200"
-                              />
-                            ) : (
-                              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-stone-100 text-xs font-semibold text-stone-500">
-                                {p.name.slice(0, 2).toUpperCase()}
-                              </div>
-                            )}
-                            <div className="min-w-0">
-                              <div className="font-medium text-stone-900 truncate max-w-[220px] sm:max-w-xs">
-                                {p.name}
-                              </div>
-                              <div className="text-xs text-stone-400 sm:hidden">{p.brand || 'General'}</div>
+            <>
+              {/* Mobile-First Cards (< md) */}
+              <div className="grid grid-cols-1 gap-2.5 md:hidden">
+                {visibleProducts.map((p) => {
+                  const qty = available(p);
+                  const isAvailable = p.available !== false && qty > 0;
+                  return (
+                    <div key={p.id} className="rounded-xl border border-stone-200 bg-white p-3 space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          {p.photo ? (
+                            <img src={p.photo} alt="" className="h-10 w-10 shrink-0 rounded-lg object-cover border border-stone-200" />
+                          ) : (
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-stone-100 text-xs font-semibold text-stone-500">
+                              {p.name.slice(0, 2).toUpperCase()}
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <div className="font-semibold text-sm leading-snug break-words text-stone-900">{p.name}</div>
+                            <div className="text-xs text-stone-500">
+                              {p.category || p.brand || 'Menu'} · <strong className="text-stone-800">{money(p.price)}</strong>/{p.unit}
                             </div>
                           </div>
-                        </td>
-                        <td className="px-4 py-2.5 text-stone-600 hidden sm:table-cell">
-                          {p.brand || <span className="text-stone-400">—</span>}
-                        </td>
-                        <td className="px-4 py-2.5 font-medium text-stone-900 whitespace-nowrap">
-                          {money(p.price)} <span className="text-xs font-normal text-stone-500">/ {p.unit}</span>
-                        </td>
-                        <td className="px-4 py-2.5 whitespace-nowrap">
-                          <Badge variant={qty <= 0 ? 'destructive' : lowStock ? 'warning' : 'secondary'}>
-                            {qty} {p.unit}
-                          </Badge>
-                        </td>
-                        <td className="px-4 py-2.5 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1.5">
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              disabled={locked}
-                              onClick={() => onOpenReceive(p)}
-                              aria-label={`Receive ${p.name}`}
-                            >
-                              +Stock
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              disabled={locked}
-                              onClick={() => onOpenEdit(p)}
-                              aria-label={`Edit ${p.name}`}
-                            >
-                              <Pencil className="h-3.5 w-3.5" />
-                              <span className="hidden md:inline">Edit</span>
-                            </Button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                        </div>
+                        <Badge variant={isAvailable ? 'secondary' : 'destructive'} className="shrink-0 text-[10px]">
+                          {isAvailable ? 'Available' : 'Sold Out'}
+                        </Badge>
+                      </div>
+                      <div className="flex items-center justify-end gap-2 border-t border-stone-100 pt-2">
+                        {onToggleAvailability && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={locked}
+                            onClick={() => onToggleAvailability(p)}
+                            className="h-8 flex-1 text-xs"
+                          >
+                            <Power className="h-3.5 w-3.5" />
+                            {isAvailable ? 'Mark Sold Out' : 'Mark Available'}
+                          </Button>
+                        )}
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={locked}
+                          onClick={() => onOpenEdit(p)}
+                          className="h-8 px-3 text-xs"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          Edit
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Desktop / Landscape Table (md+) */}
+              <div className="hidden md:block overflow-x-auto rounded-xl border border-stone-200">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-stone-50 text-xs font-semibold uppercase tracking-wider text-stone-500 border-b border-stone-200">
+                    <tr>
+                      <th className="px-4 py-3">Menu Item</th>
+                      <th className="px-4 py-3">Category</th>
+                      <th className="px-4 py-3">Price</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-stone-100 bg-white">
+                    {visibleProducts.map((p) => {
+                      const qty = available(p);
+                      const isAvailable = p.available !== false && qty > 0;
+                      return (
+                        <tr key={p.id} className="hover:bg-stone-50/80 transition-colors">
+                          <td className="px-4 py-2.5">
+                            <div className="flex items-center gap-3">
+                              {p.photo ? (
+                                <img
+                                  src={p.photo}
+                                  alt=""
+                                  className="h-9 w-9 shrink-0 rounded-lg object-cover border border-stone-200"
+                                />
+                              ) : (
+                                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-stone-100 text-xs font-semibold text-stone-500">
+                                  {p.name.slice(0, 2).toUpperCase()}
+                                </div>
+                              )}
+                              <div className="min-w-0">
+                                <div className="font-medium text-stone-900 truncate max-w-xs">{p.name}</div>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-4 py-2.5 text-stone-600">{p.category || p.brand || <span className="text-stone-400">—</span>}</td>
+                          <td className="px-4 py-2.5 font-medium text-stone-900 whitespace-nowrap">
+                            {money(p.price)} <span className="text-xs font-normal text-stone-500">/ {p.unit}</span>
+                          </td>
+                          <td className="px-4 py-2.5 whitespace-nowrap">
+                            <Badge variant={isAvailable ? 'secondary' : 'destructive'}>
+                              {isAvailable ? 'Available' : 'Sold Out'}
+                            </Badge>
+                          </td>
+                          <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              {onToggleAvailability && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={locked}
+                                  onClick={() => onToggleAvailability(p)}
+                                  aria-label={`Toggle availability for ${p.name}`}
+                                >
+                                  <Power className="h-3.5 w-3.5" />
+                                  <span>{isAvailable ? 'Pause' : 'Enable'}</span>
+                                </Button>
+                              )}
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                disabled={locked}
+                                onClick={() => onOpenEdit(p)}
+                                aria-label={`Edit ${p.name}`}
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                                <span>Edit</span>
+                              </Button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
           ) : (
             <div className="rounded-xl border border-dashed border-stone-300 bg-stone-50/70 p-8 text-center">
               <p className="text-sm text-stone-600">No matching products.</p>
@@ -272,13 +327,23 @@ export function InventoryView({
             />
           </div>
 
-          <div className="space-y-1.5">
-            <label className="text-sm font-medium text-stone-700">Company or brand</label>
-            <Input
-              placeholder="e.g. Tata"
-              value={form.brand}
-              onChange={(e) => onFormChange({ ...form, brand: e.target.value })}
-            />
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium text-stone-700">Category</label>
+              <Input
+                placeholder="e.g. Steamed Momos"
+                value={form.category || ''}
+                onChange={(e) => onFormChange({ ...form, category: e.target.value })}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium text-stone-700">Brand (optional)</label>
+              <Input
+                placeholder="e.g. Momora"
+                value={form.brand}
+                onChange={(e) => onFormChange({ ...form, brand: e.target.value })}
+              />
+            </div>
           </div>
 
           <div className="space-y-1.5">
@@ -294,7 +359,7 @@ export function InventoryView({
             <div className="space-y-1.5">
               <label className="text-sm font-medium text-stone-700">Selling unit</label>
               <Select value={form.unit} onChange={(e) => onFormChange({ ...form, unit: e.target.value })}>
-                {['packet', 'piece', 'kg'].map((u) => (
+                {['plate', 'half', 'full', 'cup', 'bottle', 'bowl', 'combo', 'piece', 'packet', 'kg'].map((u) => (
                   <option key={u} value={u}>
                     {u}
                   </option>

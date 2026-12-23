@@ -6,7 +6,7 @@ import { api } from '../lib/api';
 import { money } from '../lib/format';
 import type { ReportsData } from '../types';
 
-const brandColors = ['bg-emerald-800', 'bg-emerald-600', 'bg-teal-600', 'bg-amber-600', 'bg-stone-600', 'bg-stone-400'];
+const brandColors = ['bg-zinc-900', 'bg-yellow-500', 'bg-teal-600', 'bg-amber-600', 'bg-stone-600', 'bg-stone-400'];
 
 export function ReportsView() {
   const [reports, setReports] = useState<ReportsData | null>(null);
@@ -74,7 +74,7 @@ export function ReportsView() {
           <CardHeader className="pb-2">
             <CardTitle className="text-xs font-semibold uppercase tracking-wider text-stone-500 flex items-center justify-between">
               <span>Today’s Sales</span>
-              <TrendingUp className="h-4 w-4 text-emerald-700" />
+              <TrendingUp className="h-4 w-4 text-amber-700" />
             </CardTitle>
           </CardHeader>
           <CardContent>
@@ -87,7 +87,7 @@ export function ReportsView() {
           <CardHeader className="pb-2">
             <CardTitle className="text-xs font-semibold uppercase tracking-wider text-stone-500 flex items-center justify-between">
               <span>Last 7 Days</span>
-              <CalendarDays className="h-4 w-4 text-emerald-700" />
+              <CalendarDays className="h-4 w-4 text-amber-700" />
             </CardTitle>
           </CardHeader>
           <CardContent>
@@ -100,7 +100,7 @@ export function ReportsView() {
           <CardHeader className="pb-2">
             <CardTitle className="text-xs font-semibold uppercase tracking-wider text-stone-500 flex items-center justify-between">
               <span>30-Day Revenue</span>
-              <Award className="h-4 w-4 text-emerald-700" />
+              <Award className="h-4 w-4 text-amber-700" />
             </CardTitle>
           </CardHeader>
           <CardContent>
@@ -257,7 +257,7 @@ export function ReportsView() {
         <Card className="lg:col-span-7">
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
-              <Receipt className="h-4 w-4 text-emerald-700" />
+              <Receipt className="h-4 w-4 text-amber-700" />
               <span>Top Selling Products (30 Days)</span>
             </CardTitle>
           </CardHeader>
@@ -283,7 +283,7 @@ export function ReportsView() {
                         <span className="font-semibold text-stone-900 shrink-0">{money(item.revenue)}</span>
                       </div>
                       <div className="h-2 w-full rounded-full bg-stone-100 overflow-hidden">
-                        <div className="h-full rounded-full bg-emerald-700/85" style={{ width: `${pct}%` }} />
+                        <div className="h-full rounded-full bg-zinc-950/85" style={{ width: `${pct}%` }} />
                       </div>
                     </div>
                   );
@@ -302,7 +302,7 @@ export function ReportsView() {
           </CardHeader>
           <CardContent>
             {(reports.lowStock || []).length === 0 ? (
-              <p className="text-sm text-emerald-800 py-6 text-center">All products are well stocked!</p>
+              <p className="text-sm text-zinc-900 py-6 text-center">All products are well stocked!</p>
             ) : (
               <div className="divide-y divide-stone-100">
                 {reports.lowStock.map((item) => (

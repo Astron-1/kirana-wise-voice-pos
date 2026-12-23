@@ -4,6 +4,7 @@ import { ledger } from '../ledger.mjs';
 import { interpret } from '../providers.mjs';
 import { seedShop } from '../seed.mjs';
 import { preMatchProducts } from '../catalog.mjs';
+import { ensureAuthDefaults, hashPin, signSession, verifyPin, verifySession } from '../auth.mjs';
 
 test('sale, retry, atomic rollback and stock receipt',()=>{
  const shop=ledger(':memory:');
@@ -259,5 +260,134 @@ test('apply_discount tool calculates per-item and bill discounts and ledger pers
    assert.equal(res.billUpdated.lines[0].unitPrice,4000);
    shop.sale({id:'disc-bill',lines:res.billUpdated.lines,discount:500});
    assert.equal(shop.state().today,7500);
+ } finally {shop.db.close()}
+});
+
+test('auth PIN hashing and signed session tokens work reliably',()=>{
+ const shop=ledger(':memory:');
+ try {
+   const cfg=ensureAuthDefaults(shop);
+   assert.ok(verifyPin('1234',cfg.shop_pin_hash));
+   assert.equal(verifyPin('9999',cfg.shop_pin_hash),false);
+   const customHash=hashPin('4567');
+   assert.ok(verifyPin('4567',customHash));
+   const token=signSession({role:'owner',shopId:'momora',exp:Date.now()+60000},cfg.session_secret);
+   const verified=verifySession(token,cfg.session_secret);
+   assert.equal(verified.shopId,'momora');
+   assert.equal(verifySession(token+'x',cfg.session_secret),null);
+ } finally {shop.db.close()}
+});
+
+test('running orders assign memorable tokens, settle into sales, and support optional customers and offers',()=>{
+ const shop=ledger(':memory:');
+ try {
+   seedShop(shop);
+   const state=shop.state();
+   assert.equal(state.shop.name,'Momora');
+   assert.ok(state.offers.length>=4);
+   assert.ok(state.orders.length>=4);
+
+   const cust=shop.saveCustomer({name:'Aman'});
+   assert.equal(cust.name,'Aman');
+   assert.equal(cust.points,0);
+
+   const momo=state.products.find(p=>p.name.includes('Veg Momos (Half)'));
+   const orders=shop.createOrder({label:'Table 9',lines:[{id:momo.id,quantity:2}],customer_id:cust.id});
+   const created=orders.find(o=>o.label==='Table 9');
+   assert.ok(created.token_no>=5);
+
+   const settled=shop.settleOrder(created.id,'upi');
+   assert.equal(settled.orders.some(o=>o.id===created.id),false);
+   assert.ok(settled.today>=momo.price*2);
+ } finally {shop.db.close()}
+});
+
+test('Order Book AI tools add items, mark single item served without dropping price, and settle',async t=>{
+ const before=process.env.GEMINI_API_KEY;
+ process.env.GEMINI_API_KEY='test';
+ t.after(()=>{if(before)process.env.GEMINI_API_KEY=before;else delete process.env.GEMINI_API_KEY});
+ const shop=ledger(':memory:');
+ try {
+   seedShop(shop);
+   const momo=shop.state().products.find(p=>p.name.includes('Veg Momos (Half)'));
+   const fries=shop.state().products.find(p=>p.name.includes('Classic Fries'));
+   const order=shop.listOrders()[0];
+   shop.updateOrder(order.id,{lines:[{id:momo.id,quantity:1}]});
+
+   let step=0;
+   t.mock.method(globalThis,'fetch',async()=>{
+     step++;
+     if(step===1)return Response.json({candidates:[{content:{role:'model',parts:[{functionCall:{name:'add_to_order',args:{token_no:order.token_no,lines:[{id:fries.id,quantity:1}]}}}]}}]});
+     if(step===2)return Response.json({candidates:[{content:{role:'model',parts:[{functionCall:{name:'mark_order_item_served',args:{token_no:order.token_no,product_id:momo.id,served:true}}}]}}]});
+     return Response.json({candidates:[{content:{role:'model',parts:[{functionCall:{name:'counter_action',args:{action:'answer',view:'Orders',transcript:'momos serve ho gaya',reply:'Marked momos served.'}}}]}}]});
+   });
+
+   const res=await interpret({provider:'gemini',text:'add fries and mark momos served',lines:[]},shop.state().products,0,{
+     orders:shop.listOrders(),
+     offers:shop.listOffers(),
+     onUpdateOrder:(id,patch)=>{shop.updateOrder(id,patch);return shop.state();}
+   });
+   assert.equal(res.view,'Orders');
+   const updated=shop.listOrders().find(o=>o.id===order.id);
+   assert.equal(updated.lines.length,2);
+   assert.equal(updated.lines[0].served,true);
+   assert.equal(updated.lines[1].id,fries.id);
+   const settled=shop.settleOrder(updated.id,'cash');
+   assert.equal(settled.today>=momo.price+fries.price,true);
+ } finally {shop.db.close()}
+});
+
+test('bulk Order Book tools mark all orders ready and all items served in one call',async t=>{
+ const before=process.env.GEMINI_API_KEY;
+ process.env.GEMINI_API_KEY='test';
+ t.after(()=>{if(before)process.env.GEMINI_API_KEY=before;else delete process.env.GEMINI_API_KEY});
+ const shop=ledger(':memory:');
+ try {
+   seedShop(shop);
+   const firstOrder=shop.listOrders()[0];
+   let step=0;
+   t.mock.method(globalThis,'fetch',async()=>{
+     step++;
+     if(step===1)return Response.json({candidates:[{content:{role:'model',parts:[{functionCall:{name:'mark_order_item_served',args:{token_no:firstOrder.token_no,all:true}}}]}}]});
+     if(step===2)return Response.json({candidates:[{content:{role:'model',parts:[{functionCall:{name:'mark_order_ready',args:{all:true}}}]}}]});
+     return Response.json({candidates:[{content:{role:'model',parts:[{functionCall:{name:'counter_action',args:{action:'answer',view:'Orders',transcript:'sab done karo',reply:'All orders ready.'}}}]}}]});
+   });
+   await interpret({provider:'gemini',text:'sab done karo',lines:[]},shop.state().products,0,{
+     orders:shop.listOrders(),
+     offers:shop.listOffers(),
+     onUpdateOrder:(id,patch)=>{shop.updateOrder(id,patch);return shop.state();}
+   });
+   const ordersAfter=shop.listOrders();
+   assert.ok(ordersAfter.every(o=>o.status==='ready'));
+   assert.ok(ordersAfter.find(o=>o.id===firstOrder.id).lines.every(l=>l.served===true));
+ } finally {shop.db.close()}
+});
+
+test('customer management assigns tag_id, matches last-4 digits, and attaches to order via AI tools',async t=>{
+ const before=process.env.GEMINI_API_KEY;
+ process.env.GEMINI_API_KEY='test';
+ t.after(()=>{if(before)process.env.GEMINI_API_KEY=before;else delete process.env.GEMINI_API_KEY});
+ const shop=ledger(':memory:');
+ try {
+   seedShop(shop);
+   const saved=shop.saveCustomer({name:'Priya',phone:'9876543210'});
+   assert.equal(saved.tag_id,'C-001');
+   assert.equal(shop.listCustomers('3210')[0].id,saved.id);
+   assert.equal(shop.listCustomers('C-001')[0].id,saved.id);
+
+   const order=shop.listOrders()[0];
+   let step=0;
+   t.mock.method(globalThis,'fetch',async()=>{
+     step++;
+     if(step===1)return Response.json({candidates:[{content:{role:'model',parts:[{functionCall:{name:'attach_customer_to_order',args:{token_no:order.token_no,query:'3210'}}}]}}]});
+     return Response.json({candidates:[{content:{role:'model',parts:[{functionCall:{name:'counter_action',args:{action:'answer',view:'Orders',transcript:'attach 3210',reply:'Attached.'}}}]}}]});
+   });
+   await interpret({provider:'gemini',text:'attach 3210 to order 1',lines:[]},shop.state().products,0,{
+     orders:shop.listOrders(),
+     onFindCustomers:(q)=>shop.listCustomers(q),
+     onUpdateOrder:(id,patch)=>{shop.updateOrder(id,patch);return shop.state();}
+   });
+   const updated=shop.listOrders().find(o=>o.id===order.id);
+   assert.equal(updated.customer_id,saved.id);
  } finally {shop.db.close()}
 });

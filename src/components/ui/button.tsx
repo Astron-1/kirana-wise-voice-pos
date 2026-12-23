@@ -5,9 +5,9 @@ type Variant = 'default' | 'secondary' | 'outline' | 'ghost' | 'destructive';
 type Size = 'default' | 'sm' | 'lg' | 'icon';
 
 const variantClasses: Record<Variant, string> = {
-  default: 'bg-emerald-900 text-white hover:bg-emerald-800 shadow-xs',
-  secondary: 'bg-emerald-50 text-emerald-950 hover:bg-emerald-100 border border-emerald-200',
-  outline: 'border border-stone-300 bg-white text-stone-800 hover:bg-stone-50 hover:border-emerald-700/50',
+  default: 'bg-zinc-950 text-yellow-400 hover:bg-zinc-800 shadow-xs',
+  secondary: 'bg-yellow-100 text-zinc-950 hover:bg-yellow-200 border border-yellow-300',
+  outline: 'border border-stone-300 bg-white text-stone-800 hover:bg-stone-50 hover:border-zinc-700/50',
   ghost: 'text-stone-700 hover:bg-stone-100 hover:text-stone-950',
   destructive: 'bg-red-700 text-white hover:bg-red-800 shadow-xs',
 };
@@ -31,7 +31,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       type={type}
       className={cn(
         'inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-colors cursor-pointer',
-        'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700',
+        'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900',
         'disabled:pointer-events-none disabled:opacity-50 whitespace-nowrap',
         variantClasses[variant],
         sizeClasses[size],

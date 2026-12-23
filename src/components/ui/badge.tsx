@@ -4,8 +4,8 @@ import { cn } from '../../lib/utils';
 type BadgeVariant = 'default' | 'secondary' | 'outline' | 'warning' | 'destructive';
 
 const variants: Record<BadgeVariant, string> = {
-  default: 'bg-emerald-900 text-white border-transparent',
-  secondary: 'bg-emerald-50 text-emerald-900 border-emerald-200',
+  default: 'bg-zinc-950 text-yellow-400 border-transparent',
+  secondary: 'bg-yellow-100 text-zinc-950 border-yellow-300',
   outline: 'bg-white text-stone-700 border-stone-300',
   warning: 'bg-amber-50 text-amber-900 border-amber-200',
   destructive: 'bg-red-50 text-red-800 border-red-200',

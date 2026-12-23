@@ -5,13 +5,18 @@ const vocabulary = [
   ['oil', 'tel', 'तेल'], ['turmeric', 'haldi', 'हल्दी'],
   ['cumin', 'jeera', 'जीरा'], ['coriander', 'dhania', 'धनिया'],
   ['soap', 'sabun', 'साबुन'], ['dal', 'daal', 'दाल'],
-  ['biscuits', 'biscuit', 'बिस्कुट'], ['chilli', 'mirch', 'मिर्च']
+  ['biscuits', 'biscuit', 'बिस्कुट'], ['chilli', 'mirch', 'मिर्च'],
+  ['momos', 'momo', 'मोमो', 'मोमोज'], ['steamed', 'steam', 'स्टीम'],
+  ['fried', 'fry', 'फ्राइड'], ['coffee', 'कॉफी'],
+  ['fries', 'french fries', 'फ्राइज'], ['sandwich', 'सैंडविच'],
+  ['burger', 'बर्गर'], ['chutney', 'dip', 'चटनी'],
+  ['half', 'आधा', 'हाफ'], ['full', 'फुल']
 ];
 export function aliasesFor(name) {
   const words = name.toLowerCase().replace(/\bamul taaza\b/g, 'amul taaza milk').split(/[^\p{L}\p{M}\d]+/u);
   return vocabulary.filter(group => group.some(term => words.includes(term))).flat();
 }
-export const matchingGuide = 'Match Hindi, Hinglish and English aliases to the same product. For example namak or नमक is salt; “data sort” can be a misheard Tata Salt. One kg of salt matches one 1 kg packet. Use the requested company and pack size. If multiple in-stock brands fit, ask which brand and list the matching options before adding that item. If only one fits, use it. Carry the answer into the pending order.';
+export const matchingGuide = 'Match Hindi, Hinglish and English aliases to the same menu item. For example namak is salt; "steam momo" is Steamed Momos. Use the requested variant (Half/Full) and style (Veg/Paneer/Kurkure/Malai). If multiple items fit, ask briefly in <=10 words listing 2-4 options (never mention stock counts unless asked). Never invent or guess an item.';
 
 
 export const lookupTool = {
@@ -23,7 +28,7 @@ export function findProducts(products, query) {
     .replace(/(\d)([a-z])/g,'$1 $2').match(/[\p{L}\p{M}]+|\d+/gu) || [];
   const terms = [...new Set(tokens(query))];
   const scored = products.map(({photo,...product}) => {
-    const words = new Set(tokens([product.name,product.brand,...(product.aliases || [])].join(' ')));
+    const words = new Set(tokens([product.name,product.brand,product.category||'',...(product.aliases || [])].join(' ')));
     const score = terms.reduce((sum,term)=>sum+(words.has(term)?1:0),0);
     return {product,score};
   }).filter(row=>row.score>0).sort((a,b)=>b.score-a.score);
@@ -58,7 +63,7 @@ export const addProductTool = {
     properties: {
       brand: { type: 'STRING' },
       name: { type: 'STRING' },
-      unit: { type: 'STRING', enum: ['kg', 'packet', 'piece'] },
+      unit: { type: 'STRING', enum: ['kg', 'packet', 'piece', 'plate', 'half', 'full', 'cup', 'bottle', 'bowl', 'combo'] },
       price: { type: 'NUMBER' },
       stock: { type: 'NUMBER' },
     },
@@ -88,7 +93,7 @@ export const updateProductTool = {
       id: { type: 'STRING' },
       name: { type: 'STRING' },
       brand: { type: 'STRING' },
-      unit: { type: 'STRING', enum: ['kg', 'packet', 'piece'] },
+      unit: { type: 'STRING', enum: ['kg', 'packet', 'piece', 'plate', 'half', 'full', 'cup', 'bottle', 'bowl', 'combo'] },
       price: { type: 'NUMBER' },
       stock: { type: 'NUMBER' },
     },
@@ -126,6 +131,176 @@ export const printReceiptTool = {
   },
 };
 
+export const listRunningOrdersTool = {
+  name: 'list_running_orders',
+  description: 'List all active running orders in the Order Book with their memorable token_no (#1, #2...), label, status (preparing/ready), items (including served status), and total.',
+  parameters: { type: 'OBJECT', properties: {} },
+};
+
+export const createOrderTool = {
+  name: 'create_order',
+  description: 'Create a new running order in the Order Book with a memorable token number. Use when taking a dine-in, table, parcel, or running order.',
+  parameters: {
+    type: 'OBJECT',
+    properties: {
+      label: { type: 'STRING', description: 'Optional label like "Table 2", "Parcel", or customer name.' },
+      lines: {
+        type: 'ARRAY',
+        items: {
+          type: 'OBJECT',
+          properties: { id: { type: 'STRING' }, quantity: { type: 'NUMBER' } },
+          required: ['id', 'quantity'],
+        },
+      },
+    },
+    required: ['lines'],
+  },
+};
+
+export const addToOrderTool = {
+  name: 'add_to_order',
+  description: 'Add ONLY NEW items to an existing running order by its memorable token_no (e.g. Order #2). Do NOT repeat items already in that order.',
+  parameters: {
+    type: 'OBJECT',
+    properties: {
+      token_no: { type: 'NUMBER', description: 'The memorable order token number (e.g. 1, 2, 3).' },
+      lines: {
+        type: 'ARRAY',
+        items: {
+          type: 'OBJECT',
+          properties: { id: { type: 'STRING' }, quantity: { type: 'NUMBER' } },
+          required: ['id', 'quantity'],
+        },
+      },
+    },
+    required: ['token_no', 'lines'],
+  },
+};
+
+export const markOrderItemServedTool = {
+  name: 'mark_order_item_served',
+  description: 'Mark one item or ALL items (set all=true) on a running order as served without removing price from the total.',
+  parameters: {
+    type: 'OBJECT',
+    properties: {
+      token_no: { type: 'NUMBER', description: 'The memorable order token number.' },
+      product_id: { type: 'STRING', description: 'Catalog ID of the item to mark served (omit when all=true).' },
+      all: { type: 'BOOLEAN', description: 'Set true to mark all items in this order as served.' },
+      served: { type: 'BOOLEAN', description: 'Defaults to true.' },
+    },
+    required: ['token_no'],
+  },
+};
+
+export const markOrderReadyTool = {
+  name: 'mark_order_ready',
+  description: 'Mark one running order, multiple orders (token_nos), or ALL active orders (all=true) as ready/done cooking.',
+  parameters: {
+    type: 'OBJECT',
+    properties: {
+      token_no: { type: 'NUMBER', description: 'Single memorable order token number.' },
+      token_nos: { type: 'ARRAY', items: { type: 'NUMBER' }, description: 'Optional list of token numbers.' },
+      all: { type: 'BOOLEAN', description: 'Set true to mark ALL active preparing orders as ready/done.' },
+    },
+  },
+};
+
+export const updateOrderItemTool = {
+  name: 'update_order_item',
+  description: 'Change quantity (set quantity=0 to remove) or edit label on an existing running order.',
+  parameters: {
+    type: 'OBJECT',
+    properties: {
+      token_no: { type: 'NUMBER', description: 'The memorable order token number.' },
+      product_id: { type: 'STRING', description: 'Optional catalog ID to update/remove.' },
+      quantity: { type: 'NUMBER', description: 'New quantity (0 removes the item).' },
+      label: { type: 'STRING', description: 'Optional updated table/parcel/customer label.' },
+    },
+    required: ['token_no'],
+  },
+};
+
+export const settleOrderTool = {
+  name: 'settle_order',
+  description: 'Complete payment for a running order by token_no and payment mode (cash or upi).',
+  parameters: {
+    type: 'OBJECT',
+    properties: {
+      token_no: { type: 'NUMBER', description: 'The memorable order token number.' },
+      payment_mode: { type: 'STRING', enum: ['cash', 'upi'] },
+    },
+    required: ['token_no', 'payment_mode'],
+  },
+};
+
+export const cancelOrderTool = {
+  name: 'cancel_order',
+  description: 'Cancel and remove a running order from the Order Book by its memorable token_no.',
+  parameters: {
+    type: 'OBJECT',
+    properties: {
+      token_no: { type: 'NUMBER', description: 'The memorable order token number.' },
+    },
+    required: ['token_no'],
+  },
+};
+
+export const toggleAvailabilityTool = {
+  name: 'toggle_item_availability',
+  description: 'Mark a menu item as available or sold out (out of stock).',
+  parameters: {
+    type: 'OBJECT',
+    properties: {
+      id: { type: 'STRING' },
+      available: { type: 'BOOLEAN' },
+    },
+    required: ['id', 'available'],
+  },
+};
+
+export const listOffersTool = {
+  name: 'list_offers',
+  description: 'List active combos and offers with their exact prices and descriptions.',
+  parameters: { type: 'OBJECT', properties: {} },
+};
+
+export const findCustomerTool = {
+  name: 'find_customer',
+  description: 'Search customers by name, mobile number, last 2-4 digits of mobile, or tag_id (e.g. C-001).',
+  parameters: {
+    type: 'OBJECT',
+    properties: { query: { type: 'STRING' } },
+    required: ['query'],
+  },
+};
+
+export const saveCustomerTool = {
+  name: 'save_customer',
+  description: 'Add or update a customer using mobile number, name, or both. Automatically assigns a tag_id like C-001.',
+  parameters: {
+    type: 'OBJECT',
+    properties: {
+      name: { type: 'STRING' },
+      phone: { type: 'STRING' },
+      notes: { type: 'STRING' },
+    },
+  },
+};
+
+export const attachCustomerToOrderTool = {
+  name: 'attach_customer_to_order',
+  description: 'Attach a customer (by customer_id or name/phone query) to a running order in the Order Book.',
+  parameters: {
+    type: 'OBJECT',
+    properties: {
+      token_no: { type: 'NUMBER', description: 'Memorable order token number.' },
+      query: { type: 'STRING', description: 'Customer name, mobile, last 2-4 digits, or tag_id.' },
+      customer_id: { type: 'STRING' },
+    },
+    required: ['token_no'],
+  },
+};
+
 export const applyDiscountTool = {
   name: 'apply_discount',
   description:
@@ -160,7 +335,7 @@ export function preMatchProducts(products, text) {
   if (!words.length) return [];
   const scores = new Map();
   for (const p of products) {
-    const hay = [p.name, p.brand, ...(p.aliases || [])].join(' ').toLowerCase();
+    const hay = [p.name, p.brand, p.category || '', ...(p.aliases || [])].join(' ').toLowerCase();
     let score = 0;
     for (const w of words) {
       if (hay.includes(w)) score++;

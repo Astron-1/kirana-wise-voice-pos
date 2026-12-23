@@ -1,9 +1,20 @@
-export type Unit = 'kg' | 'packet' | 'piece';
+export type Unit = 'kg' | 'packet' | 'piece' | 'plate' | 'half' | 'full' | 'cup' | 'bottle' | 'bowl' | 'combo';
+
+export type ShopInfo = {
+  id: string;
+  slug: string;
+  name: string;
+  business_type: string;
+  tagline: string;
+};
 
 export type Product = {
   id: string;
+  shop_id?: string;
   name: string;
   brand: string;
+  category?: string;
+  available?: boolean;
   aliases: string[];
   custom_aliases?: string;
   price: number; // paise
@@ -12,10 +23,48 @@ export type Product = {
   photo: string;
 };
 
+export type OfferRecord = {
+  id: string;
+  title: string;
+  offer_type: 'combo' | 'bogo' | 'threshold' | 'percent';
+  description: string;
+  price: number;
+  discount_paise: number;
+  discount_percent: number;
+  min_order_paise: number;
+  items: string[];
+  active: boolean;
+};
+
 export type Line = {
   id: string;
   quantity: number;
   unitPrice?: number; // optional per-bill custom rate in paise
+  served?: boolean; // true once served in Order Book (price remains in total)
+};
+
+export type OrderRecord = {
+  id: string;
+  token_no: number;
+  label: string;
+  status: 'preparing' | 'ready' | 'settled' | 'cancelled';
+  lines: Line[];
+  discount: number;
+  customer_id: string;
+  payment_mode: string;
+  day: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type CustomerRecord = {
+  id: string;
+  tag_id?: string;
+  name: string;
+  phone: string;
+  points: number;
+  notes: string;
+  created_at: string;
 };
 
 export type DraftBill = {
@@ -33,9 +82,32 @@ export type SaleRecord = {
 };
 
 export type ShopState = {
+  shop?: ShopInfo;
   products: Product[];
+  offers?: OfferRecord[];
+  orders?: OrderRecord[];
   today: number; // paise
+  activeProvider?: string;
+  geminiModel?: string;
   hasGeminiKey?: boolean;
+};
+
+export type AdminConfig = {
+  shop: ShopInfo | null;
+  shops: ShopInfo[];
+  active_provider: string;
+  gemini_model: string;
+  gemini_live_model: string;
+  has_gemini_key: boolean;
+  gemini_key_preview: string;
+  has_sarvam_key: boolean;
+  sarvam_key_preview: string;
+  has_groq_key: boolean;
+  groq_key_preview: string;
+  groq_model: string;
+  colab_url: string;
+  colab_stt_url: string;
+  colab_model: string;
 };
 
 export type ReportPeriodSummary = {
