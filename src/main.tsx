@@ -50,9 +50,9 @@ function pickNaturalVoice(lang: string): SpeechSynthesisVoice | null {
   const voices = window.speechSynthesis.getVoices();
   const preferred = voices.filter((v) => v.lang.toLowerCase().startsWith(lang.slice(0, 2).toLowerCase()));
   return (
-    preferred.find((v) => /natural|neural|google|swara|neerja/i.test(v.name)) ||
+    preferred.find((v) => /swara|neerja|heera|kalpana|lekha|female|natural|neural|google/i.test(v.name)) ||
     preferred[0] ||
-    voices.find((v) => /natural|neural|google/i.test(v.name)) ||
+    voices.find((v) => /swara|neerja|heera|female|natural|neural|google/i.test(v.name)) ||
     null
   );
 }

@@ -143,7 +143,11 @@ export async function conversation(options: Conversation) {
   let closed = false;
   let finishing = false;
   let paused = false;
+  let executingTool = false;
   let lastVoiceAt = Date.now();
+  let lastOrderSig = '';
+  let lastOrderAt = 0;
+  let lastOrderToken: number | undefined;
   const completedCalls = new Map<string, unknown>();
   let toolQueue = Promise.resolve();
   let turn = '';
@@ -222,7 +226,7 @@ export async function conversation(options: Conversation) {
                   matchingGuide +
                   ' ' +
                   checkoutGuide +
-                  ' Listen to this Hindi/Hinglish cafe conversation for Momora. Be ultra-concise (<=5 words for confirmations/navigation). SHOW, DON\'T READ ALOUD: when opening Menu (Inventory), Order Book (Orders), Offers, or Customers, just say 2-4 words (e.g. "Menu khol diya.", "Offers open.")—do NOT read out items, prices, or orders unless specifically asked. When asked to go to Offers or list offers, call navigate_view("Offers") immediately. When creating an order, call create_order once and remember its token_no; when the user says "also add X" afterwards, call add_to_order(token_no, lines=[ONLY X])—NEVER repeat prior items or call create_order again. When an item is ambiguous (e.g. "2 plate momos"), ask briefly in <=10 words with 2-4 options, never mention stock counts. When mentioning a customer mobile number, saying the last 2 or 4 digits is enough. Use find_customer, save_customer, and attach_customer_to_order for customer management. Use mark_order_ready(all=true) to mark all orders done in one call; never claim orders are done unless the tool returns ok=true. Use mark_order_item_served(all=true) for all items in an order, and update_order_item to change quantity/remove/rename label. Use the MENU and OFFERS below directly without calling find_products/list_offers for listed items.\nMENU (id|name|price):\n' +
+                  ' Always speak in natural Indian Hinglish/Hindi by default (unless the user speaks only English), in a consistent warm female cafe assistant tone. Be ultra-concise (<=5 words for confirmations/navigation). SHOW, DON\'T READ ALOUD: when opening Menu (Inventory), Order Book (Orders), Offers, or Customers, just say 2-4 words (e.g. "Menu khol diya.", "Offers open.")—do NOT read out items, prices, or orders unless specifically asked. When asked to go to Offers or list offers, call navigate_view("Offers") immediately. When creating an order, call create_order once and remember its token_no; when the user says "also add X" afterwards, call add_to_order(token_no, lines=[ONLY X])—NEVER repeat prior items or call create_order again. For quantity corrections like "do nahi ek kar do" or "ek nahi do kar do", call update_order_item(token_no, product_id, quantity) with the corrected final quantity. If a tool returns needsConfirmation=true, ask the user briefly if they want a 2nd order or to increase quantity. When an item is ambiguous (e.g. "2 plate momos"), ask briefly in <=10 words with 2-4 options, never mention stock counts. When mentioning a customer mobile number, saying the last 2 or 4 digits is enough. Use find_customer, save_customer, and attach_customer_to_order for customer management. Use mark_order_ready(all=true) to mark all orders done in one call; never claim orders are done unless the tool returns ok=true. Use mark_order_item_served(all=true) for all items in an order. Use the MENU and OFFERS below directly without calling find_products/list_offers for listed items.\nMENU (id|name|price):\n' +
                   compactMenu +
                   '\nOFFERS:\n' +
                   (compactOffers || 'none') +
@@ -302,7 +306,7 @@ export async function conversation(options: Conversation) {
         if (msg.setupComplete && !finishing) {
           clearTimeout(timer);
           processor.onaudioprocess = (e) => {
-            if (finishing || paused || socket?.readyState !== WebSocket.OPEN) return;
+            if (finishing || paused || executingTool || socket?.readyState !== WebSocket.OPEN) return;
             if (socket.bufferedAmount > 128000) return close('Connection fell behind. Review the draft and resume.');
             const samples = e.inputBuffer.getChannelData(0);
             // Send 1.8s of trailing silence after speech so Gemini Live's server VAD detects end-of-turn immediately.
@@ -343,6 +347,7 @@ export async function conversation(options: Conversation) {
           options.remember(turn + ' / ' + reply);
         }
         if (msg.toolCall) {
+          executingTool = true;
           toolQueue = toolQueue
             .then(async () => {
               if (closed) return;
@@ -419,13 +424,41 @@ export async function conversation(options: Conversation) {
                         })),
                       };
                     } else if (call.name === 'create_order') {
-                      const msgText = await options.createOrderDirect?.(call.args);
-                      options.onNavigate?.('Orders');
-                      response = { ok: true, result: msgText };
+                      const sig = 'create:' + JSON.stringify(call.args?.lines || []);
+                      if (sig === lastOrderSig && Date.now() - lastOrderAt < 8000) {
+                        lastOrderSig = '';
+                        response = {
+                          ok: false,
+                          needsConfirmation: true,
+                          existingToken: lastOrderToken,
+                          instruction: 'Ask the user in Hinglish: "Ye order abhi banaya hai — ek aur naya order banana hai ya quantity badhani hai?" Only create/update after they confirm.',
+                        };
+                      } else {
+                        lastOrderSig = sig;
+                        lastOrderAt = Date.now();
+                        const msgText = await options.createOrderDirect?.(call.args);
+                        const match = /#(\d+)/.exec(msgText || '');
+                        lastOrderToken = match ? Number(match[1]) : undefined;
+                        options.onNavigate?.('Orders');
+                        response = { ok: true, result: msgText };
+                      }
                     } else if (call.name === 'add_to_order') {
-                      const msgText = await options.addToOrderDirect?.(call.args.token_no, call.args.lines);
-                      options.onNavigate?.('Orders');
-                      response = { ok: true, result: msgText };
+                      const sig = 'add:' + call.args?.token_no + ':' + JSON.stringify(call.args?.lines || []);
+                      if (sig === lastOrderSig && Date.now() - lastOrderAt < 8000) {
+                        lastOrderSig = '';
+                        response = {
+                          ok: false,
+                          needsConfirmation: true,
+                          existingToken: call.args?.token_no,
+                          instruction: 'Ask the user in Hinglish if they want to add this item again or keep it as is.',
+                        };
+                      } else {
+                        lastOrderSig = sig;
+                        lastOrderAt = Date.now();
+                        const msgText = await options.addToOrderDirect?.(call.args.token_no, call.args.lines);
+                        options.onNavigate?.('Orders');
+                        response = { ok: true, result: msgText };
+                      }
                     } else if (call.name === 'mark_order_item_served') {
                       const msgText = await options.markOrderItemServedDirect?.(
                         call.args.token_no,
@@ -504,7 +537,10 @@ export async function conversation(options: Conversation) {
               }
               if (!closed) send({ toolResponse: { functionResponses } });
             })
-            .catch(() => close('Connection ended. Check the bill before continuing.'));
+            .catch(() => close('Connection ended. Check the bill before continuing.'))
+            .finally(() => {
+              executingTool = false;
+            });
         }
         if (content?.turnComplete) {
           turn = '';

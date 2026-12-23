@@ -27,7 +27,15 @@ if (shop.state().products.length === 0) {
 ensureAuthDefaults(shop);
 
 let backupTimer = null;
-async function createCompressedBackup(prefix) {
+let lastCloudSyncAt = 0;
+let lastDailySyncDay = '';
+const CLOUD_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000; // Every 6 hours during active cafe hours
+
+function istHourNow() {
+  return Number(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata', hour: 'numeric', hour12: false })) % 24;
+}
+
+async function createCompressedBackup(prefix, forceCloud = false) {
   const backupDir = path.join(directory, 'backups');
   await mkdir(backupDir, { recursive: true });
   const tmpFile = path.join(backupDir, `tmp-${Date.now()}.sqlite`);
@@ -39,16 +47,25 @@ async function createCompressedBackup(prefix) {
   await writeFile(outPath, gz);
   let cloud = null;
   if (prefix === 'hourly-latest') {
-    cloud = await uploadToCloud(gz, `chore: sync momora backup (${new Date().toISOString()})`);
+    const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    const hour = istHourNow();
+    const inActiveHours = hour >= 10; // 10:00 AM – 11:59 PM IST
+    const needDaily = lastDailySyncDay !== todayStr;
+    const due6h = inActiveHours && Date.now() - lastCloudSyncAt >= CLOUD_SYNC_INTERVAL_MS;
+    if (forceCloud || due6h || (hour === 0 && needDaily)) {
+      lastCloudSyncAt = Date.now();
+      lastDailySyncDay = todayStr;
+      cloud = await uploadToCloud(gz, `chore: sync momora backup (${new Date().toISOString()})`);
+    }
   }
   return { outPath, cloud };
 }
 
-async function runScheduledBackups() {
+async function runScheduledBackups(forceCloud = false) {
   try {
     const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-    const hourly = await createCompressedBackup('hourly-latest');
-    await createCompressedBackup(`daily-${todayStr}`);
+    const hourly = await createCompressedBackup('hourly-latest', forceCloud);
+    await createCompressedBackup(`daily-${todayStr}`, false);
     // Prune daily backups older than 7 days to keep storage tiny
     const files = await readdir(path.join(directory, 'backups')).catch(() => []);
     const dailies = files.filter((f) => f.startsWith('daily-') && f.endsWith('.sqlite.gz')).sort();
@@ -62,16 +79,17 @@ async function runScheduledBackups() {
   }
 }
 
-function scheduleBackup() {
+function scheduleBackup(important = false) {
   if (backupTimer) clearTimeout(backupTimer);
   backupTimer = setTimeout(() => {
-    void createCompressedBackup('hourly-latest').catch(() => {});
-  }, 2000);
+    // Menu/price/offer/config updates sync to cloud after 30s; routine orders follow the 6h/night schedule.
+    void createCompressedBackup('hourly-latest', important).catch(() => {});
+  }, important ? 30000 : 15000);
 }
 
-// Run an automatic compressed hourly + daily backup every 60 minutes
+// Check every 60 minutes (runs 6h daytime sync + 1 midnight daily sync, quiet 12 AM - 10 AM IST)
 setInterval(() => {
-  void runScheduledBackups();
+  void runScheduledBackups(false);
 }, 60 * 60 * 1000).unref();
 
 const loginAttempts = new Map();
@@ -269,7 +287,7 @@ const server = http.createServer(async (req, res) => {
             business_type: body.business_type,
           });
         }
-        scheduleBackup();
+        scheduleBackup(true);
         return json({ ok: true, shop: shop.getShop() });
       }
 
@@ -277,29 +295,29 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname === '/api/tts') return json(await synthesizeSpeech(body.text, keys));
       if (url.pathname === '/api/products') {
         shop.product(body);
-        scheduleBackup();
+        scheduleBackup(true);
         return json(shop.state());
       }
       if (url.pathname === '/api/products/alias') {
         const out = shop.addAlias(body.id, body.alias);
-        scheduleBackup();
+        scheduleBackup(true);
         return json(out);
       }
       if (url.pathname.startsWith('/api/products/') && url.pathname.endsWith('/availability')) {
         const id = url.pathname.slice('/api/products/'.length, -'/availability'.length);
         const out = shop.setProductAvailability(id, Boolean(body.available));
-        scheduleBackup();
+        scheduleBackup(true);
         return json(out);
       }
       if (url.pathname.startsWith('/api/products/')) {
         const id = url.pathname.slice('/api/products/'.length);
         shop.updateProduct(id, body);
-        scheduleBackup();
+        scheduleBackup(true);
         return json(shop.state());
       }
       if (url.pathname === '/api/offers') {
         const out = { offers: shop.saveOffer(body) };
-        scheduleBackup();
+        scheduleBackup(true);
         return json(out);
       }
       if (url.pathname === '/api/customers') {
@@ -314,7 +332,7 @@ const server = http.createServer(async (req, res) => {
         return json(out);
       }
       if (url.pathname === '/api/admin/backup') {
-        const cloud = await runScheduledBackups();
+        const cloud = await runScheduledBackups(true);
         return json({ ok: true, path: 'data/backups/hourly-latest.sqlite.gz', cloud, at: new Date().toISOString() });
       }
       if (url.pathname === '/api/admin/reset') {
@@ -325,7 +343,7 @@ const server = http.createServer(async (req, res) => {
         } else {
           shop.resetData(mode);
         }
-        await runScheduledBackups();
+        await runScheduledBackups(true);
         return json({ ok: true, state: shop.state() });
       }
       if (url.pathname === '/api/orders') {
